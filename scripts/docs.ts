@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { Marked, type Tokens } from 'marked';
 import { build as vite_build } from 'vite';
 import { dom_plugins } from './vite-dom.ts';
-import { PLAYGROUND_BODY, PLAYGROUND_CSS, PLAYGROUND_ISOLATE, build_playground } from './playground.ts';
+import { PLAYGROUND_BODY, PLAYGROUND_CSS, build_playground } from './playground.ts';
 
 const REPO = 'https://github.com/khromov/gpuix-svelte';
 const RAW = REPO.replace('https://github.com/', 'https://raw.githubusercontent.com/');
@@ -503,12 +503,11 @@ ${FOOT}
 
 const PLAYGROUND_ABOUT = 'Edit a Svelte component and watch gpuix-svelte render it in the browser: on GPUI compiled to WebAssembly or in the DOM, with the element tree, the mutations and the compiled JavaScript beside it.';
 
-// The isolation script comes first in <head>, since its reload should cost as little of the first load as it can.
 const playground_page = () => `${head({
 	title: 'Playground · gpuix-svelte',
 	about: escape(PLAYGROUND_ABOUT),
 	url: `${SITE}playground.html`,
-	extra: `<script>${PLAYGROUND_ISOLATE}</script>\n<style>${PLAYGROUND_CSS}</style>\n<script type="module" src="playground/main.js"></script>\n`
+	extra: `<style>${PLAYGROUND_CSS}</style>\n<script type="module" src="playground/main.js"></script>\n`
 })}
 ${top('playground')}
 ${PLAYGROUND_BODY}
@@ -679,7 +678,13 @@ function serve(open: boolean) {
 			res.writeHead(404).end('Not found');
 			return;
 		}
-		res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
+		const headers: Record<string, string> = { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' };
+		// Mirror nginx.conf: the playground's GPUI frame needs shared memory, which only a cross-origin isolated page gets.
+		if (/^\/playground(\.html)?(\/|$)/.test(pathname)) {
+			headers['Cross-Origin-Opener-Policy'] = 'same-origin';
+			headers['Cross-Origin-Embedder-Policy'] = 'require-corp';
+		}
+		res.writeHead(200, headers);
 		createReadStream(file).pipe(res);
 	});
 	server.listen(Number(process.env.PORT || 4321), process.env.HOST || '127.0.0.1', () => {

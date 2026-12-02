@@ -564,21 +564,20 @@ keep it building. The design:
   loads the same faces from `homepage/assets/fonts/gpui/`, cut out of `gpuix-web_bg.wasm` (scan for
   sfnt headers, length from the table directory) and compressed with fontTools; redo that if a
   native bump changes the embedded fonts. **Isolation**: the site is the `Dockerfile`'s nginx
-  image, and `nginx.conf` sends `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp` on `playground.html` and `playground/` only. The
-  analytics script's server sends CORS headers but no CORP, so the page template gives it
-  `crossorigin` or `require-corp` blocks it (`test:docs` checks every cross-origin script on the
-  page). For a host that can't send the headers, an inline script registers `playground/sw.js`
-  (published as `playground-sw.js`, scope `./playground`) and reloads once; the worker re-serves
-  every response with `credentialless`, or `require-corp` in Safari, which lacks `credentialless`.
-  It stays registered in browsers that visited while the site was on GitHub Pages, where it
-  overrides the server's headers with its own. Without isolation (no service worker, plain `http:` off localhost, `docs:serve`) the page
-  defaults to the DOM renderer and shows a note if GPUI is picked. Checking the wasm side is by
-  hand in headless Chrome, as for `demo:web`, with `--enable-unsafe-webgpu` or
-  `--enable-unsafe-swiftshader`. It scripts well over CDP: serve `dist/docs` from localhost (the
-  service worker isolates it), open `playground.html#renderer=gpui&z=<source>` (`share.ts`'s
-  format) or pick an example through `#pg-example`, collect the frame's `batch` messages on the
-  page for the styles that shipped, and click through the canvas with `Input.dispatchMouseEvent`.
+  image, and `nginx.conf` (and `scripts/docs.ts`'s `docs:serve`) sends
+  `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on
+  `playground.html` and `playground/` only. The analytics script's server sends CORS headers but no
+  CORP, so the page template gives it `crossorigin` or `require-corp` blocks it (`test:docs` checks
+  every cross-origin script on the page). `playground/main.ts` unregisters any lingering
+  `playground-sw.js` worker left over from GitHub Pages or earlier `docs:serve` runs (a 404 on
+  update does not remove an active worker). Without isolation (plain `http:` off localhost, or a
+  static host that cannot send the headers) the page defaults to the DOM renderer and shows a note
+  if GPUI is picked. Checking the wasm side is by hand in headless Chrome, as for `demo:web`, with
+  `--enable-unsafe-webgpu` or `--enable-unsafe-swiftshader`. It scripts well over CDP: serve
+  `dist/docs` with `docs:serve` (which isolates localhost), open
+  `playground.html#renderer=gpui&z=<source>` (`share.ts`'s format) or pick an example through
+  `#pg-example`, collect the frame's `batch` messages on the page for the styles that shipped, and
+  click through the canvas with `Input.dispatchMouseEvent`.
 - **`test/dom.ts`** registers happy-dom's globals before anything imports `svelte`, compiles the DOM
   components and the example into `test/.dom-tmp/`, and rewrites their `gpuix-svelte` and component
   specifiers to `src/dom.ts` and the compiled components, because the process itself runs under the

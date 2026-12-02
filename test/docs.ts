@@ -164,17 +164,20 @@ check(
 	[playground_page.includes('<a href="playground.html" aria-current="page">Playground</a>'), page('overview').includes('<a href="playground.html">Playground</a>'), page('index').includes('<a href="playground.html">Playground</a>')],
 	[true, true, true]
 );
-check(
-	'it isolates itself through the service worker before loading its script',
-	[playground_page.indexOf("register('playground-sw.js") > 0, playground_page.indexOf("register('playground-sw.js") < playground_page.indexOf('src="playground/main.js"'), existsSync(join(out, 'playground-sw.js'))],
-	[true, true, true]
-);
+check('it loads its script as a module', playground_page.includes('<script type="module" src="playground/main.js"></script>'), true);
 // nginx.conf isolates it with `require-corp`, which blocks a no-cors script from a server that sends no CORP.
 const foreign_scripts = playground_page.match(/<script[^>]*\ssrc="https?:[^>]*>/g) ?? [];
 check(
 	'its cross-origin scripts are CORS requests',
 	[foreign_scripts.length > 0, foreign_scripts.filter((tag) => !/\scrossorigin[\s=>]/.test(tag))],
 	[true, []]
+);
+const nginx_patterns = [...readFileSync(join(root, 'nginx.conf'), 'utf8').matchAll(/~(\^\/playground[^\s]+)\s+(?:same-origin|require-corp);/g)].map((m) => m[1]);
+const serve_pattern = /if \(\/(\^\\\/playground.+?)\/\.test\(pathname\)\)/.exec(readFileSync(join(root, 'scripts/docs.ts'), 'utf8'))?.[1]?.replace(/\\\//g, '/');
+check(
+	'nginx.conf and docs:serve isolate the same playground paths',
+	[nginx_patterns.length, new Set([...nginx_patterns, serve_pattern]).size],
+	[2, 1]
 );
 const targets: Target[] = ['gpui', 'dom'];
 check(
@@ -275,4 +278,4 @@ check(
 	[{ source: counter, target: 'dom' }, true, { source: counter, target: 'gpui' }, { source: null, target: 'dom' }]
 );
 
-finish('docs', 47);
+finish('docs', 48);

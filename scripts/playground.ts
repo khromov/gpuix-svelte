@@ -6,7 +6,7 @@
  * the page around `PLAYGROUND_BODY`.
  */
 
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as vite_build, normalizePath, type Plugin, type PluginOption } from 'vite';
@@ -131,7 +131,7 @@ async function build_frame(target: Target, out: string, plugins: PluginOption[],
 	writeFileSync(join(out, target, 'index.html'), frame_html(target));
 }
 
-/** Writes `<out_dir>/playground/` (the page script and both frames) and `<out_dir>/playground-sw.js`. */
+/** Writes `<out_dir>/playground/` (the page script and both frames). */
 export async function build_playground(out_dir: string) {
 	const out = join(out_dir, 'playground');
 	rmSync(entries_dir, { recursive: true, force: true });
@@ -155,27 +155,9 @@ export async function build_playground(out_dir: string) {
 	});
 	await build_frame('gpui', out, [gpui_plugin], ['svelte-custom-renderer', 'module', 'browser', 'development|production']);
 	await build_frame('dom', out, dom_plugins({ emitCss: false }));
-	copyFileSync(join(source_dir, 'sw.js'), join(out_dir, 'playground-sw.js'));
 }
 
 export const PLAYGROUND_CSS = readFileSync(join(source_dir, 'page.css'), 'utf8');
-
-// Runs before anything else on the page: without isolation the wasm cannot start, and the service
-// worker only takes effect on the load after the one that registered it.
-export const PLAYGROUND_ISOLATE = `if (!crossOriginIsolated && isSecureContext && 'serviceWorker' in navigator) {
-	const safari = /Safari\\//.test(navigator.userAgent) && !/Chrom(e|ium)\\//.test(navigator.userAgent);
-	navigator.serviceWorker.register('playground-sw.js?coep=' + (safari ? 'require-corp' : 'credentialless'), { scope: './playground' }).then(() => navigator.serviceWorker.ready).then(() => {
-		try {
-			if (sessionStorage.getItem('playground-isolating')) return;
-			sessionStorage.setItem('playground-isolating', '1');
-		} catch {
-			return;
-		}
-		location.reload();
-	}).catch((error) => console.warn('[playground] no service worker, so no GPUI renderer:', error));
-} else {
-	try { sessionStorage.removeItem('playground-isolating'); } catch {}
-}`;
 
 export const PLAYGROUND_BODY = `<main id="content" class="pg">
 <div class="pg-bar">

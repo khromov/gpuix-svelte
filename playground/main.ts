@@ -45,6 +45,16 @@ const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 const shared = await decode_hash(location.hash);
 const isolated = globalThis.crossOriginIsolated === true;
 
+// Browsers keep an active service worker even when its script 404s, so retire the old GitHub Pages / docs:serve worker explicitly.
+navigator.serviceWorker?.getRegistrations().then(
+	(registrations) => {
+		for (const reg of registrations) {
+			if ((reg.active ?? reg.waiting ?? reg.installing)?.scriptURL.includes('/playground-sw.js')) void reg.unregister().catch(() => {});
+		}
+	},
+	() => {}
+);
+
 let target: Target = shared.target ?? (isolated ? 'gpui' : 'dom');
 let view: View = 'result';
 let compiled: Compiled | null = null;
@@ -126,7 +136,7 @@ function repaint() {
 }
 
 function show_notice() {
-	const text = target !== 'gpui' ? null : fatal !== null ? `The GPUI renderer could not start in this browser: ${fatal}` : !isolated ? 'The GPUI renderer needs a cross-origin isolated page, which this browser did not grant (it takes COOP/COEP headers or a service worker over HTTPS or localhost). The DOM renderer runs the same component.' : null;
+	const text = target !== 'gpui' ? null : fatal !== null ? `The GPUI renderer could not start in this browser: ${fatal}` : !isolated ? 'The GPUI renderer needs a cross-origin isolated page, which this browser did not grant (it takes COOP/COEP headers over HTTPS or localhost). The DOM renderer runs the same component.' : null;
 	notice.hidden = text === null;
 	notice.textContent = text ?? '';
 	frames.gpui.el.hidden = target !== 'gpui' || text !== null;
@@ -168,15 +178,7 @@ const link = async () => new URL(await encode_hash(editor.get(), target), locati
 
 /** A link someone opened stops describing the page once they change it, so it leaves the address. */
 function forget() {
-	if (!location.hash) return;
-	// Not before the service worker's one reload, which has to land on the link that was opened.
-	let settled = isolated;
-	try {
-		settled ||= sessionStorage.getItem('playground-isolating') !== null;
-	} catch {
-		settled = true;
-	}
-	if (settled) history.replaceState(null, '', location.pathname + location.search);
+	if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
 function update() {
