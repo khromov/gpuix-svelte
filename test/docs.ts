@@ -172,6 +172,13 @@ check(
 	[foreign_scripts.length > 0, foreign_scripts.filter((tag) => !/\scrossorigin[\s=>]/.test(tag))],
 	[true, []]
 );
+const nginx_patterns = [...readFileSync(join(root, 'nginx.conf'), 'utf8').matchAll(/~(\^\/playground[^\s]+)\s+(?:same-origin|require-corp);/g)].map((m) => m[1]);
+const serve_pattern = /if \(\/(\^\\\/playground.+?)\/\.test\(pathname\)\)/.exec(readFileSync(join(root, 'scripts/docs.ts'), 'utf8'))?.[1]?.replace(/\\\//g, '/');
+check(
+	'nginx.conf and docs:serve isolate the same playground paths',
+	[nginx_patterns.length, new Set([...nginx_patterns, serve_pattern]).size],
+	[2, 1]
+);
 const targets: Target[] = ['gpui', 'dom'];
 check(
 	'each frame is built with its page, its script and every module a component may import',
@@ -271,4 +278,4 @@ check(
 	[{ source: counter, target: 'dom' }, true, { source: counter, target: 'gpui' }, { source: null, target: 'dom' }]
 );
 
-finish('docs', 47);
+finish('docs', 48);

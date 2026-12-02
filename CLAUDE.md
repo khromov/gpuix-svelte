@@ -568,7 +568,9 @@ keep it building. The design:
   `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on
   `playground.html` and `playground/` only. The analytics script's server sends CORS headers but no
   CORP, so the page template gives it `crossorigin` or `require-corp` blocks it (`test:docs` checks
-  every cross-origin script on the page). Without isolation (plain `http:` off localhost, or a
+  every cross-origin script on the page). `playground/main.ts` unregisters any lingering
+  `playground-sw.js` worker left over from GitHub Pages or earlier `docs:serve` runs (a 404 on
+  update does not remove an active worker). Without isolation (plain `http:` off localhost, or a
   static host that cannot send the headers) the page defaults to the DOM renderer and shows a note
   if GPUI is picked. Checking the wasm side is by hand in headless Chrome, as for `demo:web`, with
   `--enable-unsafe-webgpu` or `--enable-unsafe-swiftshader`. It scripts well over CDP: serve

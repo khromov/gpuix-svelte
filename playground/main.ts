@@ -45,6 +45,16 @@ const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 const shared = await decode_hash(location.hash);
 const isolated = globalThis.crossOriginIsolated === true;
 
+// Browsers keep an active service worker even when its script 404s, so retire the old GitHub Pages / docs:serve worker explicitly.
+navigator.serviceWorker?.getRegistrations().then(
+	(registrations) => {
+		for (const reg of registrations) {
+			if ((reg.active ?? reg.waiting ?? reg.installing)?.scriptURL.includes('/playground-sw.js')) void reg.unregister().catch(() => {});
+		}
+	},
+	() => {}
+);
+
 let target: Target = shared.target ?? (isolated ? 'gpui' : 'dom');
 let view: View = 'result';
 let compiled: Compiled | null = null;
