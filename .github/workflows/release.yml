@@ -80,7 +80,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
+      # setup-bun's cache stores bun.exe relative to the workspace, so an entry saved from a C: workspace
+      # restores to D:\Users\... on a D: one (windows-11-arm runs on both), and setup-bun then fails.
       - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: ${{ runner.os == 'Windows' }}
       - run: bun install --frozen-lockfile
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS' && env.MACOS_CERTIFICATE != ''
