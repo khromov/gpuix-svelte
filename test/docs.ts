@@ -164,11 +164,7 @@ check(
 	[playground_page.includes('<a href="playground.html" aria-current="page">Playground</a>'), page('overview').includes('<a href="playground.html">Playground</a>'), page('index').includes('<a href="playground.html">Playground</a>')],
 	[true, true, true]
 );
-check(
-	'it isolates itself through the service worker before loading its script',
-	[playground_page.indexOf("register('playground-sw.js") > 0, playground_page.indexOf("register('playground-sw.js") < playground_page.indexOf('src="playground/main.js"'), existsSync(join(out, 'playground-sw.js'))],
-	[true, true, true]
-);
+check('it loads its script as a module', playground_page.includes('<script type="module" src="playground/main.js"></script>'), true);
 // nginx.conf isolates it with `require-corp`, which blocks a no-cors script from a server that sends no CORP.
 const foreign_scripts = playground_page.match(/<script[^>]*\ssrc="https?:[^>]*>/g) ?? [];
 check(
