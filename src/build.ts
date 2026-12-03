@@ -186,7 +186,7 @@ async function build_in(options: BuildOptions, outdir: string, scratch: string):
 	// What gpuix-svelte/update knows about the executable it is running in.
 	const embedded: EmbeddedAppInfo = { name: app.name, slug: app.slug, identifier: app.identifier, version: app.version, ...(app.update && { update: app.update }) };
 
-	const result = await Bun.build({
+	const compile = () => Bun.build({
 		entrypoints: [entry],
 		target: 'bun',
 		// Bun implies `development` unless NODE_ENV is production at build time, and
@@ -215,6 +215,13 @@ async function build_in(options: BuildOptions, outdir: string, scratch: string):
 			...(flags.includes('trim') && { trim: options.trim })
 		}
 	});
+	const metadata_locked = (result: Bun.BuildOutput) => !result.success && result.logs.some(({ message }) => /Failed to set Windows metadata: FailedTo(Commit|LoadExecutable)/.test(message));
+	const fresh = () => {
+		// Bun cannot move a new executable over the one a failed attempt left while a scanner holds it, but it can be deleted.
+		rmSync(binary, { force: true });
+		return compile();
+	};
+	const result = await while_locked(fresh, metadata_locked, `Bun could not write the version info into ${rel(binary)}`);
 
 	if (!result.success) {
 		for (const message of result.logs) console.error(message);
@@ -330,15 +337,18 @@ async function set_exe_icon(exe: string, images: IconImage[]) {
 	const stale = [RT_ICON, RT_GROUP_ICON]
 		.flatMap((type) => pe_resources(before, type).map((resource) => ({ type, ...resource })))
 		.filter(({ type, name, lang }) => lang !== EN_US || !writes.some((write) => write.type === type && write.name === name));
-	try {
+	const write = () => {
 		const handle = kernel32.BeginUpdateResourceW(wide(exe), 0);
-		if (handle === 0n) throw new Error(`${TAG} cannot open ${rel(exe)} to write its icon`);
+		if (handle === 0n) return false;
 		const update = (type: number, name: number | string, lang: number, data: Uint8Array | null) => {
 			const named = typeof name === 'string' ? wide(name) : null;
 			return kernel32.UpdateResourceW(handle, BigInt(type), named ? BigInt(ptr(named)) : BigInt(name), lang, data, data?.length ?? 0) !== 0;
 		};
 		const written = stale.every(({ type, name, lang }) => update(type, name, lang, null)) && writes.every(({ type, name, data }) => update(type, name, EN_US, data));
-		if (!kernel32.EndUpdateResourceW(handle, written ? 0 : 1) || !written) throw new Error(`${TAG} could not write the icon into ${rel(exe)}`);
+		return kernel32.EndUpdateResourceW(handle, written ? 0 : 1) !== 0 && written;
+	};
+	try {
+		if (!(await while_locked(write, (ok) => !ok, `could not write the icon into ${rel(exe)}`))) throw new Error(`${TAG} could not write the icon into ${rel(exe)}`);
 	} finally {
 		close();
 	}
@@ -347,6 +357,18 @@ async function set_exe_icon(exe: string, images: IconImage[]) {
 	const icons = pe_resources(after, RT_ICON);
 	const exact = groups.length === 1 && groups[0].name === 1 && groups[0].data.equals(group) && icons.length === images.length && images.every((image, i) => icons.some((icon) => icon.name === i + 1 && icon.data.equals(image.bytes)));
 	if (!exact) throw new Error(`${TAG} ${rel(exe)} came out with icon groups ${JSON.stringify(groups.map((g) => g.name))} and ${icons.length} icons, not the one group and ${images.length} icons written`);
+}
+
+/** Antivirus software opens a new executable to scan it, and Windows' resource writer needs the file to itself, so a failed write waits the scan out (issue #96). */
+async function while_locked<T>(attempt: () => T | Promise<T>, failed: (result: T) => boolean, what: string): Promise<T> {
+	let result = await attempt();
+	for (const seconds of [1, 2, 4, 8]) {
+		if (!failed(result)) break;
+		log(`${what}, probably held open by an antivirus scan; trying again in ${seconds} s`);
+		await Bun.sleep(seconds * 1000);
+		result = await attempt();
+	}
+	return result;
 }
 
 /** Bun.Image cuts the sizes because Linux has no scaler of its own, and every one comes out as the RGBA PNG `decode_png` reads. */
