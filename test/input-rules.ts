@@ -12,6 +12,7 @@ import {
 	mask_cell,
 	mask_cells,
 	next_value,
+	number_edit,
 	number_so_far,
 	parse_number,
 	send,
@@ -26,8 +27,8 @@ const warn = console.warn;
 console.warn = (message: unknown) => warnings.push(String(message));
 const kinds = ['number', 'PASSWORD', 'text', 'search', 'email', 'url', 'tel', '', null, 'checkbox', 'checkbox', 'date'].map(field_kind);
 console.warn = warn;
-check('number and password are fields, any case; the text-like types are plain', kinds.slice(0, 9), ['number', 'password', null, null, null, null, null, null, null]);
-check('an unsupported type is plain too', kinds.slice(9), [null, null, null]);
+check('number and password are fields, any case; the text-like types are plain', kinds.slice(0, 9), ['number', 'password', 'text', 'text', 'text', 'text', 'text', 'text', 'text']);
+check('an unsupported type is plain too', kinds.slice(9), ['text', 'text', 'text']);
 check('and warns once per type', warnings, [
 	'[gpuix-svelte] <input type="checkbox"> is not supported — rendering it as a text field.',
 	'[gpuix-svelte] <input type="date"> is not supported — rendering it as a text field.'
@@ -67,21 +68,108 @@ check('a zero, negative or unreadable step is 1', [step_range(null, null, '0').s
 check('with min above max, up goes to min and down to max', [step_number('3', 1, step_range('5', '1', null)), step_number('3', -1, step_range('5', '1', null))], ['5', '1']);
 check('so does a range no step lands in', step_number('3', 1, step_range('1', '1.5', '2')), null);
 
+check('a digit typed in the same burst as a letter is kept, the letter not', [number_edit('1', '1a'), number_edit('1', '1a2')], [null, '12']);
+check('so is one typed beside a letter still waiting to be undone', number_edit('12', '1a23'), '123');
+check('a refused key typed over a selection leaves the selection', number_edit('123', '1a3'), null);
+check('a deletion that leaves no number is refused', number_edit('1e5', 'e5'), null);
+
 // --- password ---------------------------------------------------------------------
 const real = Array.from('abc');
 const masked = mask_cells(3);
 const shown = masked.join('');
-check('one bullet per code point, each with a tag that draws nothing', [Array.from(shown).length, shown.replace(/[^•]/gu, '')], [6, '•••']);
-check('typed at the end', edit_password(masked, real, shown + 'd')?.real.join(''), 'abcd');
-check('typed between two bullets', edit_password(masked, real, mask_cell(0) + 'X' + mask_cell(1) + mask_cell(2))?.real.join(''), 'aXbc');
-check('a deletion inside the run is found by its tags', edit_password(masked, real, mask_cell(1) + mask_cell(2))?.real.join(''), 'bc');
-check('so is one in the middle', edit_password(masked, real, mask_cell(0) + mask_cell(2))?.real.join(''), 'ac');
-check('a selection replaced by as many characters', edit_password(masked, real, 'xy' + mask_cell(2))?.real.join(''), 'xyc');
-check('a bullet typed in is a character like any other', edit_password(masked, real, mask_cell(0) + '•' + mask_cell(1) + mask_cell(2))?.real.join(''), 'a•bc');
-const raw = edit_password(masked, real, shown + 'é')!;
-check('a character waiting for its mask keeps its place', edit_password(raw.cells, raw.real, shown + 'éf')?.real.join(''), 'abcéf');
-check('an undo that brings a masked cell back is refused', edit_password(mask_cells(2), ['a', 'b'], shown), null);
-check('and so are bullets pasted back in', edit_password(masked, real, shown + mask_cell(7)), null);
+const edited = (next: string) => edit_password([masked], real, next)?.real.join('') ?? null;
+check(
+	'one bullet per code point, each with a selector that draws nothing, from the other half in the next mask',
+	[Array.from(shown).length, shown.replace(/[^•]/gu, ''), mask_cell(0, 1) === mask_cell(0)],
+	[6, '•••', false]
+);
+check('typed at the end', edited(shown + 'd'), 'abcd');
+check('typed between two bullets', edited(mask_cell(0) + 'X' + mask_cell(1) + mask_cell(2)), 'aXbc');
+check('a deletion inside the run is found by its selectors', edited(mask_cell(1) + mask_cell(2)), 'bc');
+check('so is one in the middle', edited(mask_cell(0) + mask_cell(2)), 'ac');
+check('a selection replaced by as many characters', edited('xy' + mask_cell(2)), 'xyc');
+check('a bullet typed in is a character like any other', edited(mask_cell(0) + '•' + mask_cell(1) + mask_cell(2)), 'a•bc');
+const raw = edit_password([masked], real, shown + 'é')!;
+check('a character waiting for its mask keeps its place', edit_password(raw.shown, raw.real, shown + 'éf')?.real.join(''), 'abcéf');
+check('an undo that brings a masked cell back is refused', edit_password([mask_cells(2)], ['a', 'b'], shown), null);
+check('and so are bullets pasted back in', edited(shown + mask_cell(7)), null);
+
+/** The renderer's password field: every mask it sends joins what native may show, and the next takes the other half. */
+class PasswordField {
+	real: string[] = [];
+	shown: string[][] = [[]];
+	half: 0 | 1 = 0;
+	edit(next: string) {
+		const edit = edit_password(this.shown, this.real, next);
+		if (edit) ({ real: this.real, shown: this.shown } = edit);
+	}
+	mask() {
+		const cells = mask_cells(this.real.length, this.half);
+		this.shown.push(cells);
+		this.half = this.half === 0 ? 1 : 0;
+		return cells.join('');
+	}
+}
+
+/** Native's text, where each key lands at a bullet or character's index, and a mask replaces it all when a render brings it. */
+class Screen {
+	text = '';
+	field = new PasswordField();
+	type(key: string, at = Infinity) {
+		const units = this.text.match(/•[\u{E0100}-\u{E01EF}]|[^]/gu) ?? [];
+		units.splice(at, 0, key);
+		this.text = units.join('');
+		this.field.edit(this.text);
+	}
+	remove(at: number) {
+		const units = this.text.match(/•[\u{E0100}-\u{E01EF}]|[^]/gu) ?? [];
+		units.splice(at, 1);
+		this.text = units.join('');
+		this.field.edit(this.text);
+	}
+}
+
+const settled = (password: string) => {
+	const screen = new Screen();
+	for (const key of password) {
+		screen.type(key);
+		screen.text = screen.field.mask();
+	}
+	return screen;
+};
+
+let screen = settled('ab');
+screen.type('c');
+let on_its_way = screen.field.mask();
+screen.type('d');
+screen.text = on_its_way;
+screen.type('e');
+check('keys typed at the end before a mask lands and after it all count', screen.field.real.join(''), 'abcde');
+
+screen = settled('abc');
+screen.type('X', 2);
+on_its_way = screen.field.mask();
+screen.type('Y', 3);
+screen.text = on_its_way;
+screen.type('Z');
+check('so do keys typed in the middle, one of them never drawn', screen.field.real.join(''), 'abXYcZ');
+
+screen = settled('abc');
+screen.type('d');
+on_its_way = screen.field.mask();
+screen.remove(0);
+screen.text = on_its_way;
+screen.type('e');
+check('a deletion before the mask lands still lines up with it once it does', screen.field.real.join(''), 'bcde');
+
+screen = settled('ab');
+screen.type('c');
+on_its_way = screen.field.mask();
+screen.type('d');
+screen.text = on_its_way;
+screen.text = screen.field.mask();
+screen.remove(3);
+check('an edit to the newest mask is read against it, not an older one still waiting to be seen', screen.field.real.join(''), 'abc');
 
 // --- the planner against native 0.11's input -------------------------------------------
 /** input.rs's `sync_prop_value`, per render: a value the same as the last does nothing, one it reported is an echo. */
@@ -164,4 +252,4 @@ check('a mask of the same length lands on the second render', settle(input, mirr
 for (const text of ['5', '55', '555']) input.edit(text, mirror);
 check('a value from code that native never reported is one render', settle(input, mirror, '9'), { content: '9', renders: 1, pending: 0 });
 
-finish('input-rules', 34);
+finish('input-rules', 42);

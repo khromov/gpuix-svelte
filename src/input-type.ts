@@ -6,18 +6,18 @@
 /** Types that are a text field as they stand, with no validation. */
 const TEXT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel']);
 
-export type FieldKind = 'number' | 'password';
+export type FieldKind = 'text' | 'number' | 'password';
 
 const warned_types = new Set<string>();
 
-export function field_kind(type: unknown): FieldKind | null {
+export function field_kind(type: unknown): FieldKind {
 	const name = type == null || type === false ? '' : String(type).trim().toLowerCase();
 	if (name === 'number' || name === 'password') return name;
 	if (!TEXT_TYPES.has(name) && !warned_types.has(name)) {
 		warned_types.add(name);
 		console.warn(`[gpuix-svelte] <input type="${name}"> is not supported — rendering it as a text field.`);
 	}
-	return null;
+	return 'text';
 }
 
 /** HTML's valid floating-point number. */
@@ -26,6 +26,24 @@ const NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const NUMBER_SO_FAR = /^-?(?:\d+\.?\d*|\.\d*|(?:\d+(?:\.\d+)?|\.\d+)[eE][-+]?\d*)?$/;
 
 export const number_so_far = (text: string) => NUMBER_SO_FAR.test(text);
+
+/**
+ * A number field's text once native reports `next`, keeping each character typed since `text` only if
+ * the number can still be finished with it, as a browser refuses keystroke by keystroke; null when
+ * nothing typed is kept.
+ */
+export function number_edit(text: string, next: string): string | null {
+	if (number_so_far(next)) return next;
+	let start = 0;
+	while (start < text.length && start < next.length && text[start] === next[start]) start++;
+	let end = 0;
+	while (end < text.length - start && end < next.length - start && text.at(-1 - end) === next.at(-1 - end)) end++;
+	const head = text.slice(0, start);
+	const tail = text.slice(text.length - end);
+	let kept = '';
+	for (const char of next.slice(start, next.length - end)) if (number_so_far(head + kept + char + tail)) kept += char;
+	return kept === '' ? null : head + kept + tail;
+}
 
 /** `valueAsNumber`: NaN for anything short of a finite number, as a browser has it. */
 export function parse_number(text: string): number {
@@ -107,32 +125,47 @@ export function step_number(text: string, direction: 1 | -1, { min, max, step }:
 const BULLET = '•';
 /** Ideographic variation selectors, which draw nothing: one after each bullet tells the bullets apart, so a deletion inside the run still says where it was. */
 const TAG = 0xe0100;
-const TAGS = 240;
+/** Each mask takes the other half of the selectors from the one before, so text typed into one can't pass for text typed into the other. */
+const HALF = 120;
 const TAGGED = /[\u{E0100}-\u{E01EF}]/u;
 
 /** What a password field shows for the code point at `index`. */
-export const mask_cell = (index: number) => BULLET + String.fromCodePoint(TAG + (index % TAGS));
-export const mask_cells = (length: number) => Array.from({ length }, (_, index) => mask_cell(index));
+export const mask_cell = (index: number, half: 0 | 1 = 0) => BULLET + String.fromCodePoint(TAG + half * HALF + (index % HALF));
+export const mask_cells = (length: number, half: 0 | 1 = 0) => Array.from({ length }, (_, index) => mask_cell(index, half));
 
 /**
- * The password after native's text went from `cells.join('')` to `next`, where `cells[i]` is what it
- * showed for `real[i]`; null for text carrying a mask's tag (an undo, or bullets pasted back), which no
- * longer says what was typed.
+ * The password once native reports `next`. `shown` holds what native may be showing, each aligned with
+ * `real`: what it showed at the last edit it reported, then every mask sent since, oldest first, since
+ * a mask lands at a render JS doesn't see. Null when what changed carries a mask's selector (an undo,
+ * or bullets pasted back), which no longer says what was typed.
  */
-export function edit_password(cells: string[], real: string[], next: string): { cells: string[]; real: string[] } | null {
-	let start = 0;
-	let from = 0;
-	while (start < cells.length && next.startsWith(cells[start], from)) from += cells[start++].length;
-	let end = cells.length;
-	let to = next.length;
-	while (end > start && to - cells[end - 1].length >= from && next.endsWith(cells[end - 1], to)) to -= cells[--end].length;
-	const typed = next.slice(from, to);
-	if (TAGGED.test(typed)) return null;
-	const added = Array.from(typed);
-	return {
-		cells: [...cells.slice(0, start), ...added, ...cells.slice(end)],
-		real: [...real.slice(0, start), ...added, ...real.slice(end)]
-	};
+export function edit_password(shown: string[][], real: string[], next: string): { shown: string[][]; real: string[] } | null {
+	for (let base = 0; base < shown.length; base++) {
+		const cells = shown[base];
+		let start = 0;
+		let from = 0;
+		while (start < cells.length && next.startsWith(cells[start], from)) from += cells[start++].length;
+		let end = cells.length;
+		let to = next.length;
+		while (end > start && to - cells[end - 1].length >= from && next.endsWith(cells[end - 1], to)) to -= cells[--end].length;
+		const typed = next.slice(from, to);
+		if (TAGGED.test(typed)) continue;
+		const added = Array.from(typed);
+		return {
+			shown: [[...cells.slice(0, start), ...added, ...cells.slice(end)], ...shown.slice(base + 1).map((mask) => resplice(mask, start, end, added.length))],
+			real: [...real.slice(0, start), ...added, ...real.slice(end)]
+		};
+	}
+	return null;
+}
+
+/** A mask still on its way when the password changed under it shows none of what was typed, and still shows what was deleted. */
+function resplice(mask: string[], start: number, end: number, added: number) {
+	const gone = mask.slice(start, end).join('');
+	const next = [...mask.slice(0, start), ...Array<string>(added).fill(''), ...mask.slice(end)];
+	if (start > 0) next[start - 1] += gone;
+	else if (next.length > 0) next[0] = gone + next[0];
+	return next;
 }
 
 /** What JS knows of a native input: the text it shows, the `value` it was last sent, and the texts it reported, which it takes a matching `value` for an echo of. */

@@ -3,6 +3,7 @@
 
 	let amount = $state('1');
 	let amount_number = $state(1);
+	let amount_changes = $state(0);
 	let free = $state('');
 	let free_sent = $state('');
 	let level = $state('0.2');
@@ -12,6 +13,9 @@
 	let reveal = $state(false);
 	let email = $state('');
 	let steps = $state(0);
+	let toggle_type = $state<'text' | 'password' | 'number'>('text');
+	let toggled = $state('');
+	let toggled_sent = $state('');
 	const odd = 'checkbox' as 'text';
 
 	export function set_amount(value: string) {
@@ -22,6 +26,9 @@
 	}
 	export function set_reveal(value: boolean) {
 		reveal = value;
+	}
+	export function set_toggle_type(value: 'text' | 'password' | 'number') {
+		toggle_type = value;
 	}
 </script>
 
@@ -35,9 +42,11 @@
 			onchange={(e: GpuixEvent) => {
 				amount = e.value ?? '';
 				amount_number = e.valueAsNumber ?? -1;
+				amount_changes++;
 			}}
 		/>
 		<text testid="amount-state">{amount}|{amount_number}</text>
+		<text testid="amount-changes">{amount_changes}</text>
 	</div>
 	<div class="row">
 		<input
@@ -84,6 +93,16 @@
 		<input class="field" type="email" testid="email" onchange={(e: GpuixEvent) => (email = e.value ?? '')} />
 		<input class="field" type={odd} testid="odd" />
 		<text testid="email-state">{email}</text>
+	</div>
+	<div class="row">
+		<input
+			class="field"
+			type={toggle_type}
+			testid="toggle"
+			onchange={(e: GpuixEvent) => (toggled = e.value ?? '')}
+			onsubmit={(e: GpuixEvent) => (toggled_sent = `${e.value}|${e.valueAsNumber ?? ''}`)}
+		/>
+		<text testid="toggle-state">{toggled.toUpperCase()}|{toggled_sent.toUpperCase()}</text>
 	</div>
 </div>
 

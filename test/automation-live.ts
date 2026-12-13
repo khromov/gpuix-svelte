@@ -61,7 +61,7 @@ await field('free').press('1 a 2');
 await settled();
 await field('free').press('3');
 await settled();
-check('one nobody echoes undoes a letter typed in a burst with digits', await state('free'), '13|');
+check('one nobody echoes drops a letter typed in a burst with digits and keeps the digits', await state('free'), '123|');
 
 await field('level').click();
 await field('level').press('up up up down up up up up up up up up');

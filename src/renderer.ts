@@ -29,6 +29,7 @@ import {
 	heard,
 	mask_cells,
 	next_value,
+	number_edit,
 	number_so_far,
 	parse_number,
 	send,
@@ -126,18 +127,20 @@ const TEXT_INPUTS = new Set(['input', 'textarea']);
 const INPUT_ATTRS = new Set(['type', 'min', 'max', 'step']);
 
 const FOCUS_EVENTS = ['focus', 'blur'];
-// A password field rebuilds its text from every edit, and a number field also steps on ArrowUp and ArrowDown.
-const PASSWORD_EVENTS = [...FOCUS_EVENTS, 'change'];
-const NUMBER_EVENTS = [...PASSWORD_EVENTS, 'keyDown'];
+// An input follows every edit, since its type can change under it, and a number field also steps on ArrowUp and ArrowDown.
+const INPUT_EVENTS = [...FOCUS_EVENTS, 'change'];
+const NUMBER_EVENTS = [...INPUT_EVENTS, 'keyDown'];
 
-/** An `<input type="number">` or `type="password"`, whose text native shows only as the renderer sends it. */
+/** An `<input>`, whose text native shows only as the renderer sends it. */
 interface Field {
 	node: ShadowNode;
 	kind: FieldKind;
-	/** The last text a number field accepted, or the password itself. */
+	/** The text, the last a number field accepted, or the password itself. */
 	text: string;
-	/** What native shows for each code point of a password: its mask cell, or the character until the mask lands. */
-	cells: string[];
+	/** A password field's, see `edit_password`. */
+	shown: string[][];
+	/** The selector half the next mask takes. */
+	half: 0 | 1;
 	mirror: Mirror;
 	/** What native should come to show. */
 	want: string | null;
@@ -239,7 +242,8 @@ let tab_navigation = true;
 
 const KEY_EVENTS = new Set(['keyDown', 'keyUp', 'windowKeyDown', 'windowKeyUp']);
 
-type KeystrokeFlags = { id: number | undefined; prevented: boolean; stopped: boolean };
+/** `step` is the number field the key would step, which only happens once the window's handlers had their say. */
+type KeystrokeFlags = { id: number | undefined; prevented: boolean; stopped: boolean; step?: Field };
 
 // Native emits one keystroke's element events and then its window event back to back,
 // so only the latest keystroke needs flags.
@@ -660,23 +664,32 @@ function apply_prop(el: ShadowNode, key: string, value: unknown) {
 
 const is_set = (value: unknown) => value != null && value !== false && value !== 'false';
 
-/** Whether native gets the attribute as a prop; a field's `value` reaches it only as `drive` sends it. */
+/** Whether native gets the attribute as a prop; an input's `value` reaches it only as `drive` sends it. */
 const forwarded = (el: ShadowNode, key: string) =>
-	!STYLE_ATTRS.has(key) && !RENDERER_ATTRS.has(key) && !(el.name === 'input' && (INPUT_ATTRS.has(key) || (key === 'value' && fields.has(el))));
+	!STYLE_ATTRS.has(key) && !RENDERER_ATTRS.has(key) && !(el.name === 'input' && (INPUT_ATTRS.has(key) || key === 'value'));
 
 function tracked_events(el: ShadowNode): readonly string[] {
 	if (el.name === 'button') return ['keyDown'];
-	if (!TEXT_INPUTS.has(el.name)) return [];
-	const kind = fields.get(el)?.kind;
-	return kind === 'number' ? NUMBER_EVENTS : kind === 'password' ? PASSWORD_EVENTS : FOCUS_EVENTS;
+	if (el.name === 'textarea') return FOCUS_EVENTS;
+	if (el.name !== 'input') return [];
+	return field_of(el).kind === 'number' ? NUMBER_EVENTS : INPUT_EVENTS;
 }
 
-const display = (field: Field) => (field.kind === 'number' ? field.text : mask_cells(Array.from(field.text).length).join(''));
+function field_of(el: ShadowNode): Field {
+	let field = fields.get(el);
+	if (!field) {
+		field = { node: el, kind: 'text', text: '', shown: [], half: 0, mirror: { shown: '', sent: '', echoes: [] }, want: null, hold: null };
+		fields.set(el, field);
+	}
+	return field;
+}
+
+const display = (field: Field) => (field.kind === 'password' ? mask_cells(Array.from(field.text).length, field.half).join('') : field.text);
 
 /** A value set from code, as a browser sanitizes one: a number field shows nothing for text that can't become a number. */
 function field_text(kind: FieldKind, value: unknown) {
 	const text = value == null ? '' : String(value);
-	if (kind === 'password' || number_so_far(text)) return text;
+	if (kind !== 'number' || number_so_far(text)) return text;
 	if (!warned_props.has('number value')) {
 		warned_props.add('number value');
 		console.warn(`[gpuix-svelte] <input type="number"> was given value="${text}", which is not a number, so it shows empty`);
@@ -687,12 +700,14 @@ function field_text(kind: FieldKind, value: unknown) {
 /** Takes the attributes only an `<input>` reads; false for the ones it forwards like any element. */
 function input_attr(el: ShadowNode, key: string) {
 	if (key === 'type') retype(el);
-	else if (key === 'value' && fields.has(el)) {
-		const field = fields.get(el)!;
+	else if (key === 'value') {
+		const field = field_of(el);
 		const text = field_text(field.kind, el.attrs.value);
 		// The app echoing what the field reported, the usual case, changes nothing.
 		if (text === field.text) return true;
 		field.text = text;
+		// A password replaced whole lines up with nothing native shows until its mask is sent.
+		field.shown = [];
 		field.want = display(field);
 		drive(field);
 	} else return INPUT_ATTRS.has(key);
@@ -700,47 +715,41 @@ function input_attr(el: ShadowNode, key: string) {
 }
 
 function retype(el: ShadowNode) {
+	const field = field_of(el);
 	const kind = field_kind(el.attrs.type);
-	const old = fields.get(el) ?? null;
-	if ((old?.kind ?? null) === kind) return;
+	if (field.kind === kind) return;
 	const before = tracked_events(el);
-	const text = old ? old.text : el.attrs.value == null ? '' : String(el.attrs.value);
-	const shown = old ? old.mirror.shown : text;
-	if (old) waiting.delete(old);
-	if (kind === null) fields.delete(el);
-	else {
-		const field: Field = {
-			node: el,
-			kind,
-			text: field_text(kind, text),
-			cells: Array.from(shown),
-			mirror: { shown, sent: shown, echoes: [] },
-			want: null,
-			hold: null
-		};
-		fields.set(el, field);
-	}
+	// Native shows the text character for character only while nothing sent is still on its way.
+	const plain = field.kind !== 'password' && field.hold === null && field.mirror.shown === field.text;
+	field.kind = kind;
+	if (kind === 'number' && !number_so_far(field.text)) field.text = '';
+	field.shown = plain ? [Array.from(field.text)] : [];
 	if (el.nativeId === null) return;
 	const after = tracked_events(el);
 	for (const type of after) if (!before.includes(type) && !el.listeners.has(type)) emit(['setEventListener', el.nativeId, type, true]);
 	for (const type of before) if (!after.includes(type) && !el.listeners.has(type)) emit(['setEventListener', el.nativeId, type, false]);
-	const field = fields.get(el);
-	if (!field) emit(['setCustomProp', el.nativeId, 'value', text]);
-	else {
-		field.want = display(field);
-		drive(field);
-	}
+	if (el === focused_input) sync_window_events();
+	field.want = display(field);
+	drive(field);
 }
 
 /** A new native input shows its first value as given, with nothing reported yet. */
 function start_field(field: Field) {
 	const shown = display(field);
 	field.mirror = { shown, sent: shown, echoes: [] };
-	field.cells = field.kind === 'password' ? mask_cells(Array.from(field.text).length) : [];
+	field.shown = [];
+	if (field.kind === 'password') landed(field);
 	field.want = null;
 	field.hold = null;
 	waiting.delete(field);
-	emit(['setCustomProp', field.node.nativeId!, 'value', shown]);
+	if (shown !== '') emit(['setCustomProp', field.node.nativeId!, 'value', shown]);
+}
+
+/** Records the mask just sent as one native may show from its next render, and makes the next one tell apart from it. */
+function landed(field: Field) {
+	field.shown.push(mask_cells(Array.from(field.text).length, field.half));
+	if (field.shown.length > 3) field.shown.shift();
+	field.half = field.half === 0 ? 1 : 0;
 }
 
 /**
@@ -756,7 +765,7 @@ function drive(field: Field) {
 	}
 	send(field.mirror, value);
 	emit(['setCustomProp', field.node.nativeId, 'value', value]);
-	if (field.kind === 'password' && value === display(field)) field.cells = mask_cells(Array.from(field.text).length);
+	if (field.kind === 'password' && value === display(field)) landed(field);
 	field.hold = 'queued';
 	waiting.add(field);
 }
@@ -767,45 +776,50 @@ const told = (field: Field, payload: EventPayload): EventPayload & Pick<GpuixEve
 	...(field.kind === 'number' ? { valueAsNumber: parse_number(field.text) } : {})
 });
 
-/** Native's `change` or `submit` as the app hears it, or null for an edit the field undoes. */
+/** Native's `change` or `submit` as the app hears it, or null for an edit that leaves the text as it was. */
 function field_event(field: Field, payload: EventPayload) {
 	if (payload.eventType !== 'change') return told(field, payload);
-	const text = payload.value ?? '';
-	heard(field.mirror, text);
-	let kept: boolean;
-	if (field.kind === 'number') {
-		kept = number_so_far(text);
-		if (kept) field.text = text;
-		field.want = field.text;
-	} else {
-		const edit = edit_password(field.cells, Array.from(field.text), text);
-		kept = edit !== null;
+	const next = payload.value ?? '';
+	heard(field.mirror, next);
+	const before = field.text;
+	if (field.kind === 'text') field.text = next;
+	else if (field.kind === 'number') field.text = number_edit(field.text, next) ?? field.text;
+	else {
+		const edit = edit_password(field.shown, Array.from(field.text), next);
 		if (edit) {
 			field.text = edit.real.join('');
-			field.cells = edit.cells;
+			field.shown = edit.shown;
 		}
-		field.want = display(field);
 	}
+	field.want = display(field);
 	drive(field);
-	return kept ? told(field, payload) : null;
+	return field.text === before ? null : told(field, payload);
 }
 
-/** ArrowUp and ArrowDown step a number field, as a browser's do, unless a handler prevented the key. */
+/** ArrowUp and ArrowDown step a number field, as a browser's do, once no handler prevented the key. */
 function step_field(field: Field, payload: EventPayload) {
 	const direction = payload.key === 'up' ? 1 : payload.key === 'down' ? -1 : 0;
 	const modifiers = payload.modifiers;
-	if (direction === 0 || modifiers?.ctrl || modifiers?.alt || modifiers?.cmd) return;
+	if (direction === 0 || modifiers?.ctrl || modifiers?.alt || modifiers?.cmd || field.node.nativeId === null) return;
 	const attrs = field.node.attrs;
-	if (is_set(attrs.readonly ?? attrs.readOnly)) return;
+	if (field.kind !== 'number' || is_set(attrs.readonly ?? attrs.readOnly)) return;
 	const next = step_number(field.text, direction, step_range(attrs.min, attrs.max, attrs.step));
 	if (next === null) return;
 	field.text = next;
 	field.want = next;
 	drive(field);
-	run_handlers(field.node, told(field, { elementId: payload.elementId, eventType: 'change' }), null);
+	run_handlers(field.node, told(field, { elementId: field.node.nativeId, eventType: 'change' }), null);
+}
+
+/** Set while a Windows file picker holds GPUI's UI thread, where a read of the frame count stalls JS for 2 s and throws. */
+let ui_thread_held = false;
+
+export function set_ui_thread_held(held: boolean) {
+	ui_thread_held = held;
 }
 
 function frames_drawn(): number | null {
+	if (ui_thread_held) return null;
 	try {
 		return (native as WindowNative | null)?.getDebugFrameOverlayStats?.().frames ?? null;
 	} catch {
@@ -926,8 +940,7 @@ function materialize(n: ShadowNode) {
 		for (const key of Object.keys(n.attrs)) {
 			if (forwarded(n, key)) apply_prop(n, key, n.attrs[key]);
 		}
-		const field = fields.get(n);
-		if (field) start_field(field);
+		if (n.name === 'input') start_field(field_of(n));
 
 		for (const type of n.listeners.keys()) {
 			emit(['setEventListener', n.nativeId, type, true]);
@@ -1271,7 +1284,7 @@ function sync_window_events() {
 	if (window_node.nativeId === null) window_node.nativeId = ++next_id;
 	by_id.set(window_node.nativeId, window_node);
 	native?.setWindowKeyEvents?.(
-		tab_navigation || layers.length > 0 || window_node.listeners.has('windowKeyDown'),
+		tab_navigation || layers.length > 0 || window_node.listeners.has('windowKeyDown') || (focused_input !== null && fields.get(focused_input)?.kind === 'number'),
 		(layers.length > 0 && untold_repeats()) || window_node.listeners.has('windowKeyUp'),
 		window_node.nativeId
 	);
@@ -1520,6 +1533,7 @@ export function dispatch(payload: EventPayload) {
 	if (TEXT_INPUTS.has(target.name)) {
 		if (payload.eventType === 'focus') focused_input = target;
 		else if (payload.eventType === 'blur' && focused_input === target) focused_input = null;
+		if (fields.get(target)?.kind === 'number' && (payload.eventType === 'focus' || payload.eventType === 'blur')) sync_window_events();
 	}
 
 	const button = target.name === 'button';
@@ -1540,8 +1554,11 @@ export function dispatch(payload: EventPayload) {
 	if (button && payload.eventType === 'keyDown' && !payload.isHeld && !flags?.prevented && (payload.key === 'enter' || payload.key === 'space')) {
 		dispatch({ ...payload, eventType: 'click' });
 	}
-	if (field?.kind === 'number' && payload.eventType === 'keyDown' && !flags?.prevented) step_field(field, payload);
-	if (payload.eventType === 'windowKeyDown' && !flags?.prevented) key_default(payload, element_stopped);
+	if (field?.kind === 'number' && payload.eventType === 'keyDown' && flags) flags.step = field;
+	if (payload.eventType === 'windowKeyDown' && !flags?.prevented) {
+		if (flags?.step) step_field(flags.step, payload);
+		key_default(payload, element_stopped);
+	}
 	if (payload.eventType === 'windowKeyUp' && payload.key === 'escape') escape_down = -Infinity;
 }
 

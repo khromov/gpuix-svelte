@@ -437,6 +437,22 @@ for (const virtual of [false, true]) {
 	check('but a real upload failure still does', upload_failing_with('setImage is only valid on <img>, got <div>'), 'setImage is only valid on <img>, got <div>');
 }
 
+// --- a number field waits for its next frame by the clock ----------------------------------------------
+{
+	const InputType = (await import('./InputType.svelte')).default;
+	const { native, component } = mount_headless(InputType, { width: 600, height: 300 });
+	const { counts, close } = block_ui_thread(native);
+	const prompt = prompt_for_paths();
+	component.set_amount('7');
+	await wait(0);
+	component.set_amount('8');
+	await wait(WHILE_OPEN_MS);
+	const shown = (find_test_id('amount') as { customProps?: Record<string, unknown> } | null)?.customProps?.value;
+	check('a field asks native for no frame count while a dialog is open, and its value still lands', [counts.blocked, shown], [0, '8']);
+	close();
+	await prompt;
+}
+
 // --- the UI still works once the dialog is gone ------------------------------------------------------
 {
 	const { native } = mount_headless(Fixture, { width: 400, height: 300 });
@@ -453,4 +469,4 @@ for (const virtual of [false, true]) {
 	check('the thumb follows the wheel again', bounds(find_test_id('list-thumb')!)!.y > before, true);
 }
 
-finish('dialog', 48);
+finish('dialog', 49);
