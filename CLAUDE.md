@@ -1028,8 +1028,12 @@ custom element types. So the renderer keeps a JS shadow tree and *projects* it:
   has to keep Svelte's exact string.
 - `<input type>`: `src/input-type.ts` holds the rules (number grammar, Chrome's stepping, the
   password diff, the planner) and the renderer the per-field state (`fields`). `type`, `min`, `max`
-  and `step` never reach native, which has only a plain text field, and a number or password
-  field's `value` reaches it only through `drive`. Native 0.11's input has two traps for a value
+  and `step` never reach native, which has only a plain text field, and an `<input>`'s `value`
+  reaches it only through `drive`. Every `<input>` has a field and listens for `change`, whatever
+  its type, because a `type` that changes under it (a show-password toggle, a field left
+  uncontrolled) has to know what native shows and what is still on its way; a number field also
+  listens for `keyDown`, and steps on the `windowKeyDown` native sends last, so a window handler can
+  prevent it (window `keyDown` stays subscribed while a number field has focus). Native 0.11's input has two traps for a value
   that undoes an edit: it applies a `value` prop only when it differs from the last one it got, and
   it takes a value matching any of the last 32 texts it reported through `change` for an echo of the
   user's typing (`sync_prop_value`'s `pending_values`). So each field keeps a `Mirror` of what native
@@ -1039,10 +1043,18 @@ custom element types. So the renderer keeps a JS shadow tree and *projects* it:
   `drive` holds a field after every send until native's frame counter
   (`getDebugFrameOverlayStats().frames`) passes the count read after the commit, a read that on
   Windows and Linux queues behind the batch's wake; with no counter (wasm) it waits 50 ms, and
-  `pump()` keeps going while a field waits. A password field shows a bullet and an ideographic
+  `pump()` keeps going while a field waits; while a Windows picker holds the UI thread
+  (`set_ui_thread_held`, from `prompt_for_paths`) it is the 50 ms wait, since the counter read would
+  stall. A number field diffs each report against the text it accepted and keeps the inserted
+  characters that still leave a number so far (`number_edit`), so a digit typed in the burst of a
+  rejected letter survives, as in Chrome. A password field shows a bullet and an ideographic
   variation selector per character (`mask_cell`): the selector draws nothing but tells the bullets
-  apart, so an edit inside the run is located by diffing against them, and native's copy, the trees
-  and the accessibility value only ever hold the mask. Every value that lands moves the caret to the
+  apart, so an edit inside the run is located by diffing against them, and the trees and the
+  accessibility value only ever hold the mask (a copy in the frame before a mask lands does not). A
+  key typed before a sent mask is drawn lands on the text native showed before it, so
+  `edit_password` diffs against every base native may still show (`shown`: the last reported edit
+  and up to three masks sent since), and consecutive masks take alternate halves of the selector
+  range, so text typed into one cannot decode against another. Every value that lands moves the caret to the
   end and clears native's undo (`set_external_text`), with no API to undo that. `test:input-rules`
   runs the planner against a model of `sync_prop_value` anywhere, `test:input-type` the real input
   headlessly, and `test:automation-live` a window.

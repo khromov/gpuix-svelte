@@ -31,23 +31,26 @@ default), `search`, `email`, `url` and `tel`, which are all a plain text field w
 Any other type (`checkbox`, `range`, `date`, …) logs a warning once and renders a text field.
 
 ```svelte
-<input type="number" min="0" max="10" step="0.5" value={amount} onchange={(e) => (amount = e.valueAsNumber)} />
+<input type="number" min="0" max="10" step="0.5" value={amount} onchange={(e) => ((amount = e.value), (count = e.valueAsNumber))} />
 <input type="password" value={password} onchange={(e) => (password = e.value)} />
 ```
 
 A number field takes only text that is a number or can still become one, so `-`, `1.` and `1e`
-while you type; any other edit is undone before `onchange` hears it. `onchange` and `onsubmit`
-carry `e.valueAsNumber` beside `e.value`: the number, or `NaN` while the field is empty or
-unfinished. Up and Down move the value to the next step (`step` apart, 1 unless set, counted from
+while you type; a character that can't be part of one is dropped before `onchange` hears it.
+`onchange` and `onsubmit` carry `e.valueAsNumber` beside `e.value`: the number, or `NaN` while the
+field is empty or unfinished. Give `value` the text, as above, and keep the number beside it: `NaN`
+written back would empty the field halfway through `-1`. Up and Down move the value to the next step (`step` apart, 1 unless set, counted from
 `min`) and stop at `min` and `max`, as Chrome does; with `step="any"` they add or take 1. Typing a
 number outside `min` and `max` is still allowed. There are no spinner buttons, and the wheel doesn't
 step. A `value` from code that isn't a number shows an empty field, with a warning.
 
 A password field shows a bullet per character. `onchange` and `onsubmit` carry the password, while
-GPUI, the element tree, the automation and accessibility trees and the clipboard only ever see the
-bullets. It has limits a browser's doesn't, because the window draws whatever text it was given:
+GPUI, the element tree and the automation and accessibility trees only ever see the bullets.
+Changing `type`, as a show-password toggle does, keeps what was typed. A password field has limits
+a browser's doesn't, because the window draws whatever text it was given:
 
-- A character you type shows for a frame before its bullet replaces it.
+- A character you type shows for a frame before its bullet replaces it, and a copy or cut in that
+  frame takes the character.
 - After every edit the caret moves to the end, so after deleting in the middle, typing carries on at
   the end.
 - Undo does nothing.
