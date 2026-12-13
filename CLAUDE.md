@@ -798,6 +798,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   titlebar.ts  render's `titlebar` option: a static bar above the app root (GNOME Wayland draws none)
   window.ts    window, picker, focus, image, overlay helpers ─ no-op where native lacks the method
   search.ts    TextSearch, find_ranges ─ createSubscriber, so no runes in src/
+  input-type.ts  <input type>'s rules: the number grammar and stepping, the password mask, the value planner
   rtl.ts       RtlText's line breaking (rtl_words, rtl_line, rtl_lines) ─ exported by both builds
   rtl-display.ts  rtl_display, a line in display order for Windows ─ its own Arabic shaping over bidi-js; dom.ts has an identity
   components/  Scroller, Portal, Tooltip, Popover, RtlText .svelte ─ `gpuix-svelte/components/*`
@@ -1025,6 +1026,26 @@ custom element types. So the renderer keeps a JS shadow tree and *projects* it:
   applying, it would apply the batch twice, silently. `to_json` writes a lone surrogate (an emoji cut
   by `.slice()`) as U+FFFD on the wire only, since native refuses its JSON escape and the shadow node
   has to keep Svelte's exact string.
+- `<input type>`: `src/input-type.ts` holds the rules (number grammar, Chrome's stepping, the
+  password diff, the planner) and the renderer the per-field state (`fields`). `type`, `min`, `max`
+  and `step` never reach native, which has only a plain text field, and a number or password
+  field's `value` reaches it only through `drive`. Native 0.11's input has two traps for a value
+  that undoes an edit: it applies a `value` prop only when it differs from the last one it got, and
+  it takes a value matching any of the last 32 texts it reported through `change` for an echo of the
+  user's typing (`sync_prop_value`'s `pending_values`). So each field keeps a `Mirror` of what native
+  shows, was last sent and still holds as echoes, and `next_value` first sends the newest echo that
+  isn't the last value (which empties them, changing nothing on screen) and the target a render
+  later. Native reads one value per render, so two sent before it renders count as the last alone:
+  `drive` holds a field after every send until native's frame counter
+  (`getDebugFrameOverlayStats().frames`) passes the count read after the commit, a read that on
+  Windows and Linux queues behind the batch's wake; with no counter (wasm) it waits 50 ms, and
+  `pump()` keeps going while a field waits. A password field shows a bullet and an ideographic
+  variation selector per character (`mask_cell`): the selector draws nothing but tells the bullets
+  apart, so an edit inside the run is located by diffing against them, and native's copy, the trees
+  and the accessibility value only ever hold the mask. Every value that lands moves the caret to the
+  end and clears native's undo (`set_external_text`), with no API to undo that. `test:input-rules`
+  runs the planner against a model of `sync_prop_value` anywhere, `test:input-type` the real input
+  headlessly, and `test:automation-live` a window.
 
 **`render.ts`** owns the `GpuixRenderer`, a `globalThis.__gpuix_svelte_host` slot for the window
 (so remounts reuse it; a named property, since Bun's `trim` reads a computed key on `globalThis` as a

@@ -82,19 +82,33 @@ interface ButtonAttributes extends GpuixAttributes {
 	type?: Text;
 }
 
-interface InputAttributes extends GpuixAttributes {
+interface FieldAttributes extends GpuixAttributes {
 	value?: Text;
 	placeholder?: Text;
 	readonly?: Flag;
 	/** The `{readOnly}` shorthand keeps its case. */
 	readOnly?: Flag;
 	theme?: GpuixTheme;
+	/** A number field's also carries `e.valueAsNumber`, and a password field's the password. */
 	onchange?: TextHandler;
 	/** Enter in an `<input>`; Enter in a `<textarea>` only when this is set. */
 	onsubmit?: TextHandler;
 }
 
-interface TextareaAttributes extends InputAttributes {
+interface InputAttributes extends FieldAttributes {
+	/**
+	 * `number` undoes an edit that can't become a number and steps on ArrowUp and ArrowDown; `password` shows
+	 * bullets. The others are plain text fields, and a type not listed is one too, with a warning.
+	 */
+	type?: 'text' | 'search' | 'email' | 'url' | 'tel' | 'number' | 'password' | null | undefined;
+	/** The arrow keys of a number field stop here, and the steps count from `min`. */
+	min?: Count;
+	max?: Count;
+	/** How far an arrow key moves a number field; 1 by default, and `any` moves by 1 without rounding to a step. */
+	step?: Count | 'any';
+}
+
+interface TextareaAttributes extends FieldAttributes {
 	minrows?: Count;
 	maxrows?: Count;
 	minRows?: Count;
