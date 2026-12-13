@@ -4,6 +4,7 @@
  * input-rules.ts proves the planner against a model of native; this runs the real one.
  */
 
+import { flushSync } from 'svelte';
 import { get_native } from 'gpuix-svelte';
 import { mount_headless, find_test_id, focus, press, type, drain, pump, settle, painted, tree, a11y, text_content, check, finish, type TreeNode } from 'gpuix-svelte/test';
 
@@ -43,6 +44,7 @@ press('up');
 check('up from between steps goes to the next whole step', state('amount'), '1|1');
 (get_native() as unknown as { simulateKeystrokes(keys: string): void }).simulateKeystrokes('2');
 drain();
+flushSync();
 component.set_amount('1');
 pump();
 type('3');
