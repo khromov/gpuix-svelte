@@ -210,6 +210,15 @@ flushSync();
 check('a focused field carries the class its border follows', [lit, by_id('name-input')!.classList.contains('focused')], [true, false]);
 check('a disabled TextField is a disabled input', [(by_id('locked-input') as HTMLInputElement | null)?.disabled, (by_id('name-input') as HTMLInputElement | null)?.disabled], [true, false]);
 check('the TextArea is a real field', by_id('notes-input') instanceof HTMLTextAreaElement, true);
+const quantity = by_id('quantity-input') as HTMLInputElement | null;
+check(
+	'TextField hands type, min and max to the browser’s input',
+	[quantity?.type, quantity?.min, quantity?.max, quantity?.getAttribute('step'), (by_id('password-input') as HTMLInputElement | null)?.type],
+	['number', '0', '10', null, 'password']
+);
+type_into(quantity, '7.5');
+type_into(by_id('password-input'), 'zqx');
+check('a number field reports its value as a number too', text('typed-echo'), 'Quantity 7.5, a password of 3');
 
 key(by_id('fruit-trigger'), 'Enter');
 key(by_id('fruit-trigger'), 'Enter', { repeat: true });
@@ -970,4 +979,4 @@ check('a Slider steps on its own grid where min has more decimals than step', st
 check('a field with an error says it is invalid, one without does not', [by_id('bad-input')?.getAttribute('aria-invalid'), by_id('name-input')?.getAttribute('aria-invalid')], ['true', 'false']);
 check('Avatar initials keep a whole emoji', text('face'), '😀S');
 
-finish('ui-dom', 135);
+finish('ui-dom', 137);

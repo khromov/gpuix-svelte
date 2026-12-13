@@ -120,6 +120,8 @@ export interface GpuixEvent extends EventPayload {
 	currentTarget: ShadowNode;
 	/** A text field has focus and is getting the same key. */
 	editing: boolean;
+	/** On an `<input type="number">`'s `change` and `submit`, the text as a number: NaN while it is empty or unfinished (`-`, `1.`, `1e`). */
+	valueAsNumber?: number;
 	defaultPrevented: boolean;
 	cancelBubble: boolean;
 	preventDefault(): void;

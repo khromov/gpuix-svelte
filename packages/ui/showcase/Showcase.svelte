@@ -50,6 +50,9 @@
 	let name = $state('');
 	let notes = $state('');
 	let fruit = $state<string | null>(null);
+	let quantity = $state('1');
+	let quantity_number = $state(1);
+	let password = $state('');
 	let volume = $state(40);
 	let tab = $state('overview');
 	let dialog = $state(false);
@@ -140,6 +143,21 @@
 						<TextArea value={notes} onchange={(v) => (notes = v)} label="Notes" placeholder="A few lines" rows={2} testid="notes" />
 						<Select options={FRUITS} value={fruit} onchange={(v) => (fruit = v)} label="Fruit" placeholder="Pick one" testid="fruit" />
 						<div class="muted" {...test_id('fruit-echo')}>Picked: {fruit ?? 'nothing yet'}</div>
+						<TextField
+							type="number"
+							value={quantity}
+							onchange={(v, n) => {
+								quantity = v;
+								quantity_number = n;
+							}}
+							min={0}
+							max={10}
+							label="Quantity"
+							hint="Up and Down step it from 0 to 10"
+							testid="quantity"
+						/>
+						<TextField type="password" value={password} onchange={(v) => (password = v)} label="Password" testid="password" />
+						<div class="muted" {...test_id('typed-echo')}>Quantity {quantity_number}, a password of {password.length}</div>
 					</Card>
 				</div>
 

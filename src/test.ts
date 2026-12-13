@@ -7,7 +7,7 @@
 import { TestGpuixRenderer, hasTestGpuixRenderer, type ElementBounds, type EventPayload, type HighlightMatch } from '@gpuix/native';
 import type { A11yTreeDump, A11yTreeNode } from '@gpuix/native/testing';
 import { mount, unmount, flushSync, type Component } from 'svelte';
-import renderer, { set_native, set_tab_navigation, get_native, commit, dispatch, unwrap_text } from './renderer.ts';
+import renderer, { set_native, set_tab_navigation, get_native, commit, dispatch, fields_waiting, unwrap_text } from './renderer.ts';
 import { create_window_root } from './titlebar.ts';
 import type { GpuiStyle, ShadowNode } from './types.ts';
 
@@ -247,7 +247,8 @@ const MAX_PUMP_ROUNDS = 10;
 export function pump() {
 	for (let round = 0; round < MAX_PUMP_ROUNDS; round++) {
 		const events = native().drainEvents();
-		if (round > 0 && events.length === 0) return;
+		// A number or password field sets its text over two renders when native would take the first value for an echo.
+		if (round > 0 && events.length === 0 && !fields_waiting()) return;
 		for (const event of events) deliver(event);
 		settle();
 	}

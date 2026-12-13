@@ -113,6 +113,8 @@ jobs:
       - run: npm run bun:test:fonts
       - run: npm run test:rtl
       - run: npm run bun:test:rtl
+      - run: npm run test:input-rules
+      - run: npm run bun:test:input-rules
       # A runner has no display or GPU, so Xvfb and Mesa's software Vulkan stand in for them.
       - run: xvfb-run -a npm run test:automation-live
       - run: xvfb-run -a npm run bun:test:automation-live

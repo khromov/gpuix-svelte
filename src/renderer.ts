@@ -23,6 +23,21 @@ import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_va
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
 import { place_layer } from './layers.ts';
+import {
+	edit_password,
+	field_kind,
+	heard,
+	mask_cells,
+	next_value,
+	number_edit,
+	number_so_far,
+	parse_number,
+	send,
+	step_number,
+	step_range,
+	type FieldKind,
+	type Mirror
+} from './input-type.ts';
 import type {
 	ClassRule,
 	DismissLayer,
@@ -107,6 +122,39 @@ const PASSIVE_EVENTS = new Set(['layout', 'scrollChange', 'motionComplete', 'hig
 
 /** Always listen for focus/blur on these, so window key handlers can tell typing from a shortcut. */
 const TEXT_INPUTS = new Set(['input', 'textarea']);
+
+/** Native's input has no type, so an `<input>` keeps these to itself. */
+const INPUT_ATTRS = new Set(['type', 'min', 'max', 'step']);
+
+const FOCUS_EVENTS = ['focus', 'blur'];
+// An input follows every edit, since its type can change under it, and a number field also steps on ArrowUp and ArrowDown.
+const INPUT_EVENTS = [...FOCUS_EVENTS, 'change'];
+const NUMBER_EVENTS = [...INPUT_EVENTS, 'keyDown'];
+
+/** An `<input>`, whose text native shows only as the renderer sends it. */
+interface Field {
+	node: ShadowNode;
+	kind: FieldKind;
+	/** The text, the last a number field accepted, or the password itself. */
+	text: string;
+	/** A password field's, see `edit_password`. */
+	shown: string[][];
+	/** The selector half the next mask takes. */
+	half: 0 | 1;
+	mirror: Mirror;
+	/** What native should come to show. */
+	want: string | null;
+	/** The last value sent is queued, or shipped when native had drawn `drawn` frames (null where it counts none); the next one waits for a later frame. */
+	hold: 'queued' | { drawn: number | null; at: number } | null;
+}
+
+const fields = new WeakMap<ShadowNode, Field>();
+let waiting = new Set<Field>();
+let retry: ReturnType<typeof setTimeout> | null = null;
+
+/** Where native keeps no frame count, the wait for a render is a guess this long. */
+const UNCOUNTED_MS = 50;
+const FRAME_GUESS_MS = 16;
 
 /** HTML spells these lowercase (`readonly`, `tabindex`); GPUI wants them camelCased. */
 const PROP_ALIASES = new Map([...BOOLEAN_PROPS, ...NUMBER_PROPS, 'testId'].map((name) => [name.toLowerCase(), name]));
@@ -194,7 +242,8 @@ let tab_navigation = true;
 
 const KEY_EVENTS = new Set(['keyDown', 'keyUp', 'windowKeyDown', 'windowKeyUp']);
 
-type KeystrokeFlags = { id: number | undefined; prevented: boolean; stopped: boolean };
+/** `step` is the number field the key would step, which only happens once the window's handlers had their say. */
+type KeystrokeFlags = { id: number | undefined; prevented: boolean; stopped: boolean; step?: Field };
 
 // Native emits one keystroke's element events and then its window event back to back,
 // so only the latest keystroke needs flags.
@@ -613,6 +662,221 @@ function apply_prop(el: ShadowNode, key: string, value: unknown) {
 	emit(['setCustomProp', el.nativeId, name, value === null ? null : normalize_prop(name, value)]);
 }
 
+const is_set = (value: unknown) => value != null && value !== false && value !== 'false';
+
+/** Whether native gets the attribute as a prop; an input's `value` reaches it only as `drive` sends it. */
+const forwarded = (el: ShadowNode, key: string) =>
+	!STYLE_ATTRS.has(key) && !RENDERER_ATTRS.has(key) && !(el.name === 'input' && (INPUT_ATTRS.has(key) || key === 'value'));
+
+function tracked_events(el: ShadowNode): readonly string[] {
+	if (el.name === 'button') return ['keyDown'];
+	if (el.name === 'textarea') return FOCUS_EVENTS;
+	if (el.name !== 'input') return [];
+	return field_of(el).kind === 'number' ? NUMBER_EVENTS : INPUT_EVENTS;
+}
+
+function field_of(el: ShadowNode): Field {
+	let field = fields.get(el);
+	if (!field) {
+		field = { node: el, kind: 'text', text: '', shown: [], half: 0, mirror: { shown: '', sent: '', echoes: [] }, want: null, hold: null };
+		fields.set(el, field);
+	}
+	return field;
+}
+
+const display = (field: Field) => (field.kind === 'password' ? mask_cells(Array.from(field.text).length, field.half).join('') : field.text);
+
+/** A value set from code, as a browser sanitizes one: a number field shows nothing for text that can't become a number. */
+function field_text(kind: FieldKind, value: unknown) {
+	const text = value == null ? '' : String(value);
+	if (kind !== 'number' || number_so_far(text)) return text;
+	if (!warned_props.has('number value')) {
+		warned_props.add('number value');
+		console.warn(`[gpuix-svelte] <input type="number"> was given value="${text}", which is not a number, so it shows empty`);
+	}
+	return '';
+}
+
+/** Takes the attributes only an `<input>` reads; false for the ones it forwards like any element. */
+function input_attr(el: ShadowNode, key: string) {
+	if (key === 'type') retype(el);
+	else if (key === 'value') {
+		const field = field_of(el);
+		const text = field_text(field.kind, el.attrs.value);
+		// The app echoing what the field reported, the usual case, changes nothing.
+		if (text === field.text) return true;
+		field.text = text;
+		// A password replaced whole lines up with nothing native shows until its mask is sent.
+		field.shown = [];
+		field.want = display(field);
+		drive(field);
+	} else return INPUT_ATTRS.has(key);
+	return true;
+}
+
+function retype(el: ShadowNode) {
+	const field = field_of(el);
+	const kind = field_kind(el.attrs.type);
+	if (field.kind === kind) return;
+	const before = tracked_events(el);
+	// Native shows the text character for character only while nothing sent is still on its way.
+	const plain = field.kind !== 'password' && field.hold === null && field.mirror.shown === field.text;
+	field.kind = kind;
+	if (kind === 'number' && !number_so_far(field.text)) field.text = '';
+	field.shown = plain ? [Array.from(field.text)] : [];
+	if (el.nativeId === null) return;
+	const after = tracked_events(el);
+	for (const type of after) if (!before.includes(type) && !el.listeners.has(type)) emit(['setEventListener', el.nativeId, type, true]);
+	for (const type of before) if (!after.includes(type) && !el.listeners.has(type)) emit(['setEventListener', el.nativeId, type, false]);
+	if (el === focused_input) sync_window_events();
+	field.want = display(field);
+	drive(field);
+}
+
+/** A new native input shows its first value as given, with nothing reported yet. */
+function start_field(field: Field) {
+	const shown = display(field);
+	field.mirror = { shown, sent: shown, echoes: [] };
+	field.shown = [];
+	if (field.kind === 'password') landed(field);
+	field.want = null;
+	field.hold = null;
+	waiting.delete(field);
+	if (shown !== '') emit(['setCustomProp', field.node.nativeId!, 'value', shown]);
+}
+
+/** Records the mask just sent as one native may show from its next render, and makes the next one tell apart from it. */
+function landed(field: Field) {
+	field.shown.push(mask_cells(Array.from(field.text).length, field.half));
+	if (field.shown.length > 3) field.shown.shift();
+	field.half = field.half === 0 ? 1 : 0;
+}
+
+/**
+ * Sends what gets native to show `want`. Native reads the value once per render, so two sent before it
+ * renders count as the last one alone, and the mirror's guess at what it takes for an echo would be wrong.
+ */
+function drive(field: Field) {
+	if (field.hold !== null || field.want === null || field.node.nativeId === null) return;
+	const value = next_value(field.mirror, field.want);
+	if (value === null) {
+		field.want = null;
+		return;
+	}
+	send(field.mirror, value);
+	emit(['setCustomProp', field.node.nativeId, 'value', value]);
+	if (field.kind === 'password' && value === display(field)) landed(field);
+	field.hold = 'queued';
+	waiting.add(field);
+}
+
+const told = (field: Field, payload: EventPayload): EventPayload & Pick<GpuixEvent, 'valueAsNumber'> => ({
+	...payload,
+	value: field.text,
+	...(field.kind === 'number' ? { valueAsNumber: parse_number(field.text) } : {})
+});
+
+/** Native's `change` or `submit` as the app hears it, or null for an edit that leaves the text as it was. */
+function field_event(field: Field, payload: EventPayload) {
+	if (payload.eventType !== 'change') return told(field, payload);
+	const next = payload.value ?? '';
+	heard(field.mirror, next);
+	const before = field.text;
+	if (field.kind === 'text') field.text = next;
+	else if (field.kind === 'number') field.text = number_edit(field.text, next) ?? field.text;
+	else {
+		const edit = edit_password(field.shown, Array.from(field.text), next);
+		if (edit) {
+			field.text = edit.real.join('');
+			field.shown = edit.shown;
+		}
+	}
+	field.want = display(field);
+	drive(field);
+	return field.text === before ? null : told(field, payload);
+}
+
+/** ArrowUp and ArrowDown step a number field, as a browser's do, once no handler prevented the key. */
+function step_field(field: Field, payload: EventPayload) {
+	const direction = payload.key === 'up' ? 1 : payload.key === 'down' ? -1 : 0;
+	const modifiers = payload.modifiers;
+	if (direction === 0 || modifiers?.ctrl || modifiers?.alt || modifiers?.cmd || field.node.nativeId === null) return;
+	const attrs = field.node.attrs;
+	if (field.kind !== 'number' || is_set(attrs.readonly ?? attrs.readOnly)) return;
+	const next = step_number(field.text, direction, step_range(attrs.min, attrs.max, attrs.step));
+	if (next === null) return;
+	field.text = next;
+	field.want = next;
+	drive(field);
+	run_handlers(field.node, told(field, { elementId: field.node.nativeId, eventType: 'change' }), null);
+}
+
+/** Set while a Windows file picker holds GPUI's UI thread, where a read of the frame count stalls JS for 2 s and throws. */
+let ui_thread_held = false;
+
+export function set_ui_thread_held(held: boolean) {
+	ui_thread_held = held;
+}
+
+function frames_drawn(): number | null {
+	if (ui_thread_held) return null;
+	try {
+		return (native as WindowNative | null)?.getDebugFrameOverlayStats?.().frames ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** Runs at the top of `commit()`: a field whose last value has been drawn may send the next. */
+function release_fields() {
+	if (waiting.size === 0) return;
+	let drawn: number | null | undefined;
+	for (const field of waiting) {
+		const hold = field.hold;
+		if (field.node.nativeId === null || hold === null) {
+			waiting.delete(field);
+			continue;
+		}
+		if (hold === 'queued') continue;
+		drawn = drawn === undefined ? frames_drawn() : drawn;
+		if (hold.drawn !== null && drawn !== null ? drawn <= hold.drawn : performance.now() - hold.at < UNCOUNTED_MS) continue;
+		waiting.delete(field);
+		field.hold = null;
+		drive(field);
+	}
+}
+
+/**
+ * Runs once a commit has shipped. A frame drawn after the count is read saw the value, since on Windows
+ * and Linux the read waits for the UI thread to take the batch's wake first.
+ */
+function hold_fields() {
+	if (waiting.size === 0) return;
+	let drawn: number | null | undefined;
+	for (const field of waiting) {
+		if (field.hold !== 'queued') continue;
+		drawn = drawn === undefined ? frames_drawn() : drawn;
+		field.hold = { drawn, at: performance.now() };
+	}
+	const counted = [...waiting].every((field) => typeof field.hold === 'object' && field.hold?.drawn != null);
+	// The frame loop commits again only while something is dirty, and an auto-commit microtask would spin until a frame came.
+	if (counted && !auto_commit) {
+		if (!dirty) on_dirty?.();
+		dirty = true;
+	} else {
+		retry ??= setTimeout(
+			() => {
+				retry = null;
+				mark_dirty();
+			},
+			counted ? FRAME_GUESS_MS : UNCOUNTED_MS
+		);
+	}
+}
+
+/** For the test harness, which settles again while a field waits for its next frame. */
+export const fields_waiting = () => waiting.size > 0;
+
 function real_sibling(from: ShadowNode | null, dir: 'prev' | 'next') {
 	for (let s = from; s; s = s[dir]) {
 		if (s.kind === 'comment' || (s.kind === 'text' && is_blank(s.data)) || is_portal(s)) continue;
@@ -674,22 +938,17 @@ function materialize(n: ShadowNode) {
 
 		if (Object.keys(n.attrs).length > 0 || hitbox_root(n) !== null) apply_style(n);
 		for (const key of Object.keys(n.attrs)) {
-			if (STYLE_ATTRS.has(key) || RENDERER_ATTRS.has(key)) continue;
-			apply_prop(n, key, n.attrs[key]);
+			if (forwarded(n, key)) apply_prop(n, key, n.attrs[key]);
 		}
+		if (n.name === 'input') start_field(field_of(n));
 
 		for (const type of n.listeners.keys()) {
 			emit(['setEventListener', n.nativeId, type, true]);
 		}
-		if (TEXT_INPUTS.has(n.name)) {
-			for (const type of ['focus', 'blur']) {
-				if (!n.listeners.has(type)) emit(['setEventListener', n.nativeId, type, true]);
-			}
+		for (const type of tracked_events(n)) {
+			if (!n.listeners.has(type)) emit(['setEventListener', n.nativeId, type, true]);
 		}
-		if (n.name === 'button') {
-			button_defaults(n);
-			if (!n.listeners.has('keyDown')) emit(['setEventListener', n.nativeId, 'keyDown', true]);
-		}
+		button_defaults(n);
 	}
 
 	for (let c = n.first; c; c = c.next) {
@@ -779,6 +1038,7 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		if (STYLE_ATTRS.has(key)) apply_style(el);
 		else if (key === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(key)) restyle_subtree(el);
+		else if (el.name === 'input' && input_attr(el, key)) return;
 		else {
 			apply_prop(el, key, value);
 			if (BUTTON_ATTRS.has(key)) button_defaults(el);
@@ -793,6 +1053,7 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 		if (STYLE_ATTRS.has(name)) apply_style(el);
 		else if (name === 'portal') reparent(el);
 		else if (RENDERER_ATTRS.has(name)) restyle_subtree(el);
+		else if (el.name === 'input' && input_attr(el, name)) return;
 		else {
 			apply_prop(el, name, null);
 			if (BUTTON_ATTRS.has(name)) button_defaults(el);
@@ -915,11 +1176,9 @@ const renderer: GpuixSvelteRenderer = createRenderer<Nodes>({
 
 		if (handlers.length === 0) {
 			target.listeners.delete(event);
-			// A text field keeps reporting focus and blur: `focused_input` depends on it.
-			const tracked =
-				(TEXT_INPUTS.has(target.name) && (event === 'focus' || event === 'blur')) || (target.name === 'button' && event === 'keyDown');
+			// A text field keeps reporting focus and blur, which `focused_input` depends on, and a typed one its edits.
 			if (target.nativeId !== null) {
-				if (!tracked) emit(['setEventListener', target.nativeId, event, false]);
+				if (!tracked_events(target).includes(event)) emit(['setEventListener', target.nativeId, event, false]);
 				if (hitbox_root(target) !== null) apply_style(target);
 			}
 		}
@@ -997,6 +1256,9 @@ export function set_native(instance: NativeSink) {
 	after_commit = [];
 	layers = [];
 	escape_down = -Infinity;
+	waiting = new Set();
+	if (retry !== null) clearTimeout(retry);
+	retry = null;
 	dirty = false;
 	commit_scheduled = false;
 
@@ -1022,7 +1284,7 @@ function sync_window_events() {
 	if (window_node.nativeId === null) window_node.nativeId = ++next_id;
 	by_id.set(window_node.nativeId, window_node);
 	native?.setWindowKeyEvents?.(
-		tab_navigation || layers.length > 0 || window_node.listeners.has('windowKeyDown'),
+		tab_navigation || layers.length > 0 || window_node.listeners.has('windowKeyDown') || (focused_input !== null && fields.get(focused_input)?.kind === 'number'),
 		(layers.length > 0 && untold_repeats()) || window_node.listeners.has('windowKeyUp'),
 		window_node.nativeId
 	);
@@ -1140,6 +1402,7 @@ function retire(n: ShadowNode) {
 
 /** Ships the whole frame's mutations as one call across the FFI boundary. */
 export function commit() {
+	release_fields();
 	if (vars_moved && !remounting) {
 		vars_moved = false;
 		// Not what left the tree, which is destroyed below: after a hot reload that is the old tree, and it would be reported for every variable the edit removed.
@@ -1170,6 +1433,7 @@ export function commit() {
 	if (queue.length === 0) {
 		dirty = false;
 		run_after_commit();
+		hold_fields();
 		return;
 	}
 
@@ -1198,6 +1462,7 @@ export function commit() {
 	if (media_nodes.size === 0 && !root_media) stop_viewport_observer();
 
 	run_after_commit();
+	hold_fields();
 }
 
 /** How native reports a batch it decoded and applied none of; it can also apply one and then fail to wake a closed window. */
@@ -1268,51 +1533,66 @@ export function dispatch(payload: EventPayload) {
 	if (TEXT_INPUTS.has(target.name)) {
 		if (payload.eventType === 'focus') focused_input = target;
 		else if (payload.eventType === 'blur' && focused_input === target) focused_input = null;
+		if (fields.get(target)?.kind === 'number' && (payload.eventType === 'focus' || payload.eventType === 'blur')) sync_window_events();
 	}
 
 	const button = target.name === 'button';
 	if (button && payload.eventType === 'click' && is_disabled(target)) return;
 
+	const field = fields.get(target);
+	if (field && (payload.eventType === 'change' || payload.eventType === 'submit')) {
+		const told = field_event(field, payload);
+		if (told === null) return;
+		payload = told;
+	}
+
 	const flags = KEY_EVENTS.has(payload.eventType) ? flags_for(payload) : null;
 	// Window handlers sit beside the overlays' old window listeners, where their stopPropagation never reached them.
 	const element_stopped = flags?.stopped ?? false;
-	const handlers = target.listeners.get(payload.eventType);
-	if (handlers && handlers.length > 0 && !flags?.stopped) {
-		let immediate = false;
-		const event: GpuixEvent = {
-			...payload,
-			type: payload.eventType,
-			target,
-			currentTarget: target,
-			editing: focused_input !== null,
-			defaultPrevented: flags?.prevented ?? false,
-			cancelBubble: false,
-			preventDefault() {
-				event.defaultPrevented = true;
-				if (flags) flags.prevented = true;
-			},
-			stopPropagation() {
-				event.cancelBubble = true;
-				if (flags) flags.stopped = true;
-			},
-			stopImmediatePropagation() {
-				event.stopPropagation();
-				immediate = true;
-			},
-			composedPath: () => []
-		};
-
-		for (const handler of handlers.slice()) {
-			handler.call(target, event);
-			if (immediate) break;
-		}
-	}
+	if (!flags?.stopped) run_handlers(target, payload, flags);
 
 	if (button && payload.eventType === 'keyDown' && !payload.isHeld && !flags?.prevented && (payload.key === 'enter' || payload.key === 'space')) {
 		dispatch({ ...payload, eventType: 'click' });
 	}
-	if (payload.eventType === 'windowKeyDown' && !flags?.prevented) key_default(payload, element_stopped);
+	if (field?.kind === 'number' && payload.eventType === 'keyDown' && flags) flags.step = field;
+	if (payload.eventType === 'windowKeyDown' && !flags?.prevented) {
+		if (flags?.step) step_field(flags.step, payload);
+		key_default(payload, element_stopped);
+	}
 	if (payload.eventType === 'windowKeyUp' && payload.key === 'escape') escape_down = -Infinity;
+}
+
+function run_handlers(target: ShadowNode, payload: EventPayload, flags: KeystrokeFlags | null) {
+	const handlers = target.listeners.get(payload.eventType);
+	if (!handlers || handlers.length === 0) return;
+	let immediate = false;
+	const event: GpuixEvent = {
+		...payload,
+		type: payload.eventType,
+		target,
+		currentTarget: target,
+		editing: focused_input !== null,
+		defaultPrevented: flags?.prevented ?? false,
+		cancelBubble: false,
+		preventDefault() {
+			event.defaultPrevented = true;
+			if (flags) flags.prevented = true;
+		},
+		stopPropagation() {
+			event.cancelBubble = true;
+			if (flags) flags.stopped = true;
+		},
+		stopImmediatePropagation() {
+			event.stopPropagation();
+			immediate = true;
+		},
+		composedPath: () => []
+	};
+
+	for (const handler of handlers.slice()) {
+		handler.call(target, event);
+		if (immediate) break;
+	}
 }
 
 /** A key event without an id is synthetic and never shares flags with another. */

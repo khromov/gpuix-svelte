@@ -424,18 +424,29 @@ the box, `error` also colouring it, and a `disabled` field takes no focus, click
 either renderer. On GPUI the input is native and draws its text from the palette `apply_theme`
 set.
 
+`type` is the input's own ([the rules](guide.md#input-types)): `password` hides what is typed, and
+`number` takes only a number, which Up and Down step by `step` between `min` and `max`. Both
+callbacks get the number as a second argument, `NaN` while the field is empty or unfinished. Read
+that rather than the text: a browser reports an unfinished number (`1e`, `-`) as an empty string,
+where GPUI hands over what is in the field.
+
 ```svelte demo textfield
 <script>
   import { TextField, toast } from 'gpuix-svelte-ui';
 
   let name = $state('');
   let email = $state('ada@');
+  let seats = $state('2');
+  let price = $state(2 * 12);
+  let password = $state('');
 </script>
 
 <div class="column">
   <TextField value={name} onchange={(v) => (name = v)} onsubmit={(v) => toast(`Hello, ${v || 'stranger'}`)} label="Name" placeholder="Your name" hint="Enter shows a toast" />
   <TextField value={email} onchange={(v) => (email = v)} label="Email" error={email.includes('.') ? null : 'Needs a domain, like example.com'} />
   <TextField value="acme" onchange={() => {}} label="Workspace" hint="A disabled field" disabled />
+  <TextField type="number" value={seats} onchange={(v, n) => { seats = v; price = n * 12; }} min={1} max={50} label="Seats" hint={Number.isNaN(price) ? 'How many people?' : `$${price} a month`} />
+  <TextField type="password" value={password} onchange={(v) => (password = v)} label="Password" error={password.length >= 8 ? null : 'At least 8 characters'} />
 </div>
 
 <style>

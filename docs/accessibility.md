@@ -43,6 +43,8 @@ GPUI window gets:
 | `aria-haspopup` | `aria-expanded` on the button that opens the menu |
 | `aria-keyshortcuts` | `aria-description="Shortcut: T"` |
 | `aria-valuenow`, `aria-valuemin`, `aria-valuemax` | `aria-valuetext` with the value written out |
+| `<input type="password">` announced as a password field | A text field whose value is its bullets, so the password is never read out, though nothing says it is one |
+| `<input type="number">` as a spin button with its range | A text field holding the number; put the range in `aria-description` |
 
 ## Keyboard and focus
 

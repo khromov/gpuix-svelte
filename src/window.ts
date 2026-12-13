@@ -5,7 +5,7 @@
  */
 
 import type { PathPromptOptions } from '@gpuix/native';
-import { get_native, node_of, on_selection_change, set_on_native, set_viewport_observer, with_native_id } from './renderer.ts';
+import { get_native, node_of, on_selection_change, set_on_native, set_ui_thread_held, set_viewport_observer, with_native_id } from './renderer.ts';
 import { set_titlebar_title } from './titlebar.ts';
 import { MEDIA_FEATURES, media_matches, parse_media_query } from './media.ts';
 import type { MediaQueryState, Native, PixelFormat, ShadowNode, WindowNative } from './types.ts';
@@ -103,10 +103,12 @@ export async function prompt_for_paths(options?: PathPromptOptions): Promise<str
 	// The dialog disables the window it belongs to, so the size read here holds until it closes.
 	if (open_dialogs === 0) size_under_dialog = read_native((n) => (n as WindowNative).getWindowSize?.() ?? null);
 	open_dialogs++;
+	set_ui_thread_held(true);
 	try {
 		return await native.promptForPaths(options);
 	} finally {
 		if (--open_dialogs === 0) {
+			set_ui_thread_held(false);
 			size_under_dialog = null;
 			release_uploads();
 		}

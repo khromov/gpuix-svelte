@@ -119,7 +119,8 @@ files, spawn processes, open SQLite databases and load native addons directly.
   → [docs/styling.md#what-works-and-what-does-not](docs/styling.md#what-works-and-what-does-not)
 - **Inputs report through events**, with the value on the event:
   `<input value={text} onchange={(e) => (text = e.value)} />`. There is no `bind:`, and
-  `{@attach}` hands you the element. → [docs/guide.md](docs/guide.md)
+  `{@attach}` hands you the element. `type="number"` and `type="password"` work as in a browser.
+  → [docs/guide.md](docs/guide.md)
 - **Keyboard shortcuts** go through `on_window_key('keydown', handler)`, which hears keys
   whatever has focus. → [docs/guide.md](docs/guide.md#keyboard-shortcuts-and-focus)
 - **`Scroller`, `Portal`, `Tooltip`, `Popover` and `RtlText` ship with the package**: a scroll

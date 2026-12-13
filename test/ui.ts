@@ -8,7 +8,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mount_headless, find_test_id, find_all, find_text, click, click_test_id, click_text, click_at, focus, press, type, hover, mouse_down, mouse_move, mouse_up, wheel, drag, bounds, wait, settle, screenshot, check, finish, type TreeNode } from 'gpuix-svelte/test';
+import { mount_headless, find_test_id, find_all, find_text, click, click_test_id, click_text, click_at, focus, press, type, hover, mouse_down, mouse_move, mouse_up, wheel, drag, bounds, wait, settle, screenshot, tree, check, finish, type TreeNode } from 'gpuix-svelte/test';
 import { after, before, href, navigate } from 'gpuix-svelte-ui/router';
 import { DARK } from 'gpuix-svelte-ui/theme';
 import { toast } from 'gpuix-svelte-ui/toast';
@@ -163,6 +163,16 @@ const locked_at = bounds(find_test_id('locked-input')!)!.y;
 wheel(find_test_id('locked-input')!, 0, -40);
 await wait(80);
 check('while the wheel still scrolls the page from over it', bounds(find_test_id('locked-input')!)!.y < locked_at, true);
+
+await tap('quantity-input');
+press('end');
+type('a');
+const refused = text_of('typed-echo');
+press('up');
+check('a number TextField refuses a letter and steps with the arrows', [refused, text_of('typed-echo')], ['Quantity 1, a password of 0', 'Quantity 2, a password of 0']);
+await tap('password-input');
+type('z q x');
+check('a password TextField reports the password and shows bullets', [text_of('typed-echo'), JSON.stringify(tree()).includes('zqx')], ['Quantity 2, a password of 3', false]);
 
 await reach('fruit-trigger');
 focus(find_test_id('fruit-trigger')!);
@@ -362,4 +372,4 @@ const shots = join(fileURLToPath(new URL('.', import.meta.url)), '.ui-tmp');
 mkdirSync(shots, { recursive: true });
 screenshot(join(shots, 'gpui.png'));
 
-finish('ui', 85);
+finish('ui', 87);
