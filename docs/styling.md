@@ -40,7 +40,16 @@ work for class rules, which are translated the same way.
   declares one for itself and what is inside it (`.card { --token: #fff; }`,
   `style="--token: #fff"`), and from a style prop on a component (`<Card --token="#fff" />`). See
   [Theming with CSS variables](#theming-with-css-variables).
-- Any CSS colour syntax: hex, `rgb()`, `hsl()`, named colours.
+- Any CSS colour syntax: hex, `rgb()`, `hsl()`, named colours, and `oklch()`, `oklab()` and
+  `color-mix()`, which gpuix-svelte works out as hex before GPUI sees them (inside `color-mix()`,
+  named colours other than `transparent`, `black` and `white` aren't known).
+- `calc()`, `min()`, `max()` and `clamp()` over `px`, `rem` and plain numbers, worked out after the
+  `var()`s in them resolve. One mixing `%` with a length (`calc(100% - 1px)`) has no answer and is dropped.
+- `box-shadow`, any number of layers, `inset` included. A layer coloured `currentcolor` is painted
+  black, since there is no current colour to hand it.
+- `background` or `background-image` as a `linear-gradient()`: an angle or `to <side>`, an optional
+  `in oklab` / `in srgb`, and its stops. GPUI paints two stops, so with more, the first and last are
+  kept and a warning says how many went.
 - `display: flex | grid` and the flexbox properties, `position: absolute`,
   `overflow: hidden | scroll | auto`, `opacity`, `cursor`, `white-space`, `text-overflow`,
   `font-size`, `font-family`, `font-weight`, `text-align`, `text-decoration` and
@@ -53,8 +62,8 @@ work for class rules, which are translated the same way.
   anything.
 - Shorthands GPUI has no field for: `flex: 1` (use `flex-grow: 1` with `flex-basis: 0`, which is
   what `flex: 1` means), `border: 1px solid #fff` (use `border-width` and `border-color`),
-  `font: 12px Menlo`, `background` with anything but a single colour, and `box-shadow`. A
-  `background: linear-gradient(...)` paints nothing but still blocks clicks to what is behind it.
+  `font: 12px Menlo`, and `background` with anything but a single colour or a `linear-gradient()`
+  (`radial-gradient()`, `url()`). Such a `background` paints nothing but still blocks clicks to what is behind it.
 - Unitless `line-height`: `line-height: 1.5` means 1.5 px, so give it a unit.
 - A bare number on a property that takes a word or a colour (`color: 123456`, `background: 0`) is
   dropped with a warning.
