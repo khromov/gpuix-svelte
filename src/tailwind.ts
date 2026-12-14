@@ -196,8 +196,9 @@ function lower(property: string, value: string, approx: (why: string) => void): 
 	}
 	property = RENAMED[property] ?? property;
 	if (property === 'display' && value === 'none') {
-		approx('GPUI has no `display: none`, so it is `visibility: hidden` and keeps its box; use {#if} to take it out');
-		return [['visibility', 'hidden']];
+		// Absolute so it takes no room; a display utility under a variant puts both back (see `emit`).
+		approx('GPUI has no `display: none`, so it is `visibility: hidden` out of the flow; use {#if} to take it out');
+		return [['visibility', 'hidden'], ['position', 'absolute']];
 	}
 	if (!SUPPORTED.has(property)) return [];
 	value = KEYWORD_ALIASES[property]?.[value] ?? value;
@@ -400,6 +401,9 @@ export function flatten(css: string): TailwindSheet {
 					vars[pseudo ? `${key}-${pseudo}` : key] = value;
 				} else lowered.push(...lower(d.property, value, approx).map(([p, v]): [string, string] => [p, gate + v]));
 			}
+			// `hidden sm:inline` and `md:flex` show what `hidden` hid, even with a display GPUI lacks (`inline`, `block`).
+			const shows = (media.length > 0 || pseudo !== null || ancestor !== null) && decls.some((d) => d.property === 'display' && d.value.trim() !== 'none');
+			if (shows) lowered.unshift(['visibility', `${gate}visible`], ['position', `${gate}relative`]);
 			if (lowered.length === 0 && Object.keys(vars).length === 0) {
 				dropped.add(name!);
 				continue;

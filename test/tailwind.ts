@@ -50,7 +50,7 @@ const s = await sheet([
 	'flex-1', 'border', 'border-b', 'truncate', 'w-1/2', 'h-[42px]', 'h-screen', 'grid-cols-3', 'opacity-50',
 	'hover:bg-background', 'focus-visible:ring-2', 'focus-visible:ring-ring/50', 'shadow-sm', 'ring-1', 'md:flex',
 	'hidden', 'overflow-y-auto', 'space-y-2', 'gap-y-2', 'bg-linear-to-r', 'from-background', 'to-foreground',
-	'mx-auto', 'grid', 'static', 'sticky', 'space-y-1.5', 'space-x-[3px]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
+	'mx-auto', 'grid', 'static', 'sticky', 'sm:inline', 'space-y-1.5', 'space-x-[3px]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
 ]);
 
 // --- the sheet ---------------------------------------------------------------------------
@@ -81,7 +81,7 @@ check('a scroll container gets the scrollbar the base layer asks for', style_of(
 });
 
 check('hover becomes a native state', style_of(s, 'hover:bg-background'), { hover: { backgroundColor: '#ffffff' } });
-check('breakpoints become media', s.rules['md:flex'][0].media, ['(width >= 48rem)']);
+check('breakpoints become media', s.rules['md:flex'].at(-1)?.media, ['(width >= 48rem)']);
 check('a shadow composes from Tailwind variables', style_of(s, 'shadow-sm').boxShadow, [
 	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' },
 	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' }
@@ -102,7 +102,11 @@ check('a gradient composes from direction and stops', style_of(s, 'bg-linear-to-
 });
 check('later utilities win whatever the class order', style_of(s, 'p-4 px-2'), style_of(s, 'px-2 p-4'));
 check('.dark switches the palette for what is inside it', s.rules.dark[0].vars, { background: 'oklch(0% 0 0)', foreground: 'oklch(100% 0 0)' });
-check('hidden is invisible, and says why', [style_of(s, 'hidden'), 'hidden' in s.approximated], [{ visibility: 'hidden' }, true]);
+check('hidden is invisible and out of the flow, and says why', [style_of(s, 'hidden'), 'hidden' in s.approximated], [{ visibility: 'hidden', position: 'absolute' }, true]);
+check('a display under a breakpoint shows it again, even one GPUI lacks', [s.rules['md:flex'][0].css, s.rules['sm:inline'][0].css], [
+	'visibility: visible; position: relative; display: flex',
+	'visibility: visible; position: relative'
+]);
 check('space-y becomes a gap', [style_of(s, 'space-y-2'), 'space-y-2' in s.approximated], [{ display: 'flex', flexDirection: 'column', rowGap: 8 }, true]);
 check('an explicit display wins over the flex column', style_of(s, 'grid space-y-2'), { display: 'grid', flexDirection: 'column', rowGap: 8 });
 check('from its own value, with no gap utility in the sources', [style_of(s, 'space-y-1.5'), style_of(s, 'space-x-[3px]')], [{ display: 'flex', flexDirection: 'column', rowGap: 6 }, { columnGap: 3 }]);
@@ -126,4 +130,4 @@ check('a mounted element resolves its utilities', find_test_id('card')?.style, {
 check('inside .dark the palette switches', find_test_id('dark-card')?.style?.backgroundColor, '#000000');
 } else console.log('tailwind: no TestGpuixRenderer here, so the mounted checks are skipped');
 
-finish('tailwind', mounted ? 38 : 36);
+finish('tailwind', mounted ? 39 : 37);

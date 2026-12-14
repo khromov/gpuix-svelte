@@ -641,7 +641,11 @@ How the rest of this page applies to Tailwind:
   the renderer warns once that `--tw-in-dark` is not defined.
 - Every other variant needs a selector GPUI can't match and is dropped: `group-*`, `peer-*`, `data-*`,
   `aria-*`, `has-*`, `first:`/`last:`/`odd:`, `disabled:`, `placeholder:`, `*:`, `[&_svg]:`, `before:`/`after:`.
-- `hidden` is `visibility: hidden`, which keeps the element's box: GPUI has no `display: none`. Use `{#if}`.
+- `hidden` is `visibility: hidden` with `position: absolute`, so it paints nothing and takes no room: GPUI has
+  no `display: none`. A display utility under a breakpoint or state (`sm:inline`, `md:flex`, even a display GPUI
+  lacks) sets `visibility: visible` and `position: relative` back, which is wrong only for `hidden md:absolute`.
+  `{#if}` remains the real way to take something out.
+- `static` and `sticky` read as `relative`, so `fixed md:static` puts a drawer back in the flow on desktop.
 - `space-x-*` and `space-y-*` select the children, so they become a `column-gap`, or a flex column with
   a `row-gap`.
 - What the base layer's `*` rule sets (`border-color`, `outline-color`, `scrollbar-color`,
