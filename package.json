@@ -28,6 +28,7 @@
 		"./register": "./src/register.ts",
 		"./test": "./src/test.ts",
 		"./automation": "./src/automation.ts",
+		"./tailwind": "./src/tailwind.ts",
 		"./components/*": {
 			"svelte-custom-renderer": "./src/components/*",
 			"default": "./src/components/dom/*"
@@ -78,11 +79,12 @@
 		"demo:dom": "node scripts/dom.ts",
 		"demo:ui": "node bin/gpuix-svelte.js packages/ui/showcase/main.ts",
 		"demo:ui-app": "node bin/gpuix-svelte.js examples/ui-app/main.ts",
+		"demo:tailwind": "node bin/gpuix-svelte.js examples/tailwind/main.ts",
 		"demo:ui-dom": "node scripts/dom.ts --root packages/ui/showcase",
 		"pack:ui": "node scripts/publish-ui.ts pack",
 		"publish:ui": "node scripts/publish-ui.ts publish",
 		"tutorial": "node bin/gpuix-svelte.js examples/tutorial/main.ts",
-		"test": "npm run typecheck && npm run test:reorder && npm run test:smoke && npm run test:autocommit && npm run test:style && npm run test:fonts && npm run test:rtl && npm run test:rtl-text && npm run test:props && npm run test:teardown && npm run test:lifecycle && npm run test:compile && npm run test:css && npm run test:css-values && npm run test:module && npm run test:vars && npm run test:root-vars && npm run test:scoped-vars && npm run test:style-props && npm run test:scroller && npm run test:dialog && npm run test:hitbox && npm run test:auxclick && npm run test:window-keys && npm run test:tab && npm run test:button && npm run test:titlebar && npm run test:portal && npm run test:host && npm run test:overlay && npm run test:window && npm run test:media && npm run test:helpers && npm run test:search && npm run test:tooltip && npm run test:cross-target && npm run test:dom && npm run test:ui && npm run test:ui-dom && npm run test:docs && npm run test:automation && npm run test:bundle && npm run test:update && npm run test:launcher && npm run test:migrate && npm run test:linked && npm run test:wrong-svelte",
+		"test": "npm run typecheck && npm run test:reorder && npm run test:smoke && npm run test:autocommit && npm run test:style && npm run test:fonts && npm run test:rtl && npm run test:rtl-text && npm run test:props && npm run test:teardown && npm run test:lifecycle && npm run test:compile && npm run test:css && npm run test:css-values && npm run test:tailwind && npm run test:module && npm run test:vars && npm run test:root-vars && npm run test:scoped-vars && npm run test:style-props && npm run test:scroller && npm run test:dialog && npm run test:hitbox && npm run test:auxclick && npm run test:window-keys && npm run test:tab && npm run test:button && npm run test:titlebar && npm run test:portal && npm run test:host && npm run test:overlay && npm run test:window && npm run test:media && npm run test:helpers && npm run test:search && npm run test:tooltip && npm run test:cross-target && npm run test:dom && npm run test:ui && npm run test:ui-dom && npm run test:docs && npm run test:automation && npm run test:bundle && npm run test:update && npm run test:launcher && npm run test:migrate && npm run test:linked && npm run test:wrong-svelte",
 		"test:cross-target": "node bin/gpuix-svelte.js test/cross-target.ts",
 		"test:ui": "node bin/gpuix-svelte.js test/ui.ts",
 		"test:ui-dom": "node bin/gpuix-svelte.js test/ui-dom.ts",
@@ -120,6 +122,7 @@
 		"test:compile": "node bin/gpuix-svelte.js test/compile.ts",
 		"test:css": "node bin/gpuix-svelte.js test/css.ts",
 		"test:css-values": "node bin/gpuix-svelte.js test/css-values.ts",
+		"test:tailwind": "node bin/gpuix-svelte.js test/tailwind.ts",
 		"test:module": "node bin/gpuix-svelte.js test/module.ts",
 		"test:lifecycle": "node bin/gpuix-svelte.js test/lifecycle.ts",
 		"test:teardown": "node bin/gpuix-svelte.js test/teardown.ts",
@@ -160,7 +163,7 @@
 		"bun:demo:ui": "node bin/gpuix-svelte.js --bun packages/ui/showcase/main.ts",
 		"bun:demo:ui-app": "node bin/gpuix-svelte.js --bun examples/ui-app/main.ts",
 		"bun:tutorial": "node bin/gpuix-svelte.js --bun examples/tutorial/main.ts",
-		"bun:test": "npm run bun:typecheck && npm run bun:test:reorder && npm run bun:test:smoke && npm run bun:test:autocommit && npm run bun:test:style && npm run bun:test:fonts && npm run bun:test:rtl && npm run bun:test:rtl-text && npm run bun:test:props && npm run bun:test:teardown && npm run bun:test:lifecycle && npm run bun:test:compile && npm run bun:test:css && npm run bun:test:css-values && npm run bun:test:module && npm run bun:test:vars && npm run bun:test:root-vars && npm run bun:test:scoped-vars && npm run bun:test:style-props && npm run bun:test:scroller && npm run bun:test:dialog && npm run bun:test:hitbox && npm run bun:test:auxclick && npm run bun:test:window-keys && npm run bun:test:tab && npm run bun:test:button && npm run bun:test:titlebar && npm run bun:test:portal && npm run bun:test:host && npm run bun:test:overlay && npm run bun:test:window && npm run bun:test:media && npm run bun:test:helpers && npm run bun:test:search && npm run bun:test:tooltip && npm run bun:test:cross-target && npm run bun:test:dom && npm run bun:test:ui && npm run bun:test:ui-dom && npm run bun:test:docs && npm run bun:test:automation && npm run bun:test:bundle && npm run bun:test:update && npm run bun:test:launcher && npm run bun:test:migrate && npm run bun:test:linked && npm run bun:test:wrong-svelte",
+		"bun:test": "npm run bun:typecheck && npm run bun:test:reorder && npm run bun:test:smoke && npm run bun:test:autocommit && npm run bun:test:style && npm run bun:test:fonts && npm run bun:test:rtl && npm run bun:test:rtl-text && npm run bun:test:props && npm run bun:test:teardown && npm run bun:test:lifecycle && npm run bun:test:compile && npm run bun:test:css && npm run bun:test:css-values && npm run bun:test:tailwind && npm run bun:test:module && npm run bun:test:vars && npm run bun:test:root-vars && npm run bun:test:scoped-vars && npm run bun:test:style-props && npm run bun:test:scroller && npm run bun:test:dialog && npm run bun:test:hitbox && npm run bun:test:auxclick && npm run bun:test:window-keys && npm run bun:test:tab && npm run bun:test:button && npm run bun:test:titlebar && npm run bun:test:portal && npm run bun:test:host && npm run bun:test:overlay && npm run bun:test:window && npm run bun:test:media && npm run bun:test:helpers && npm run bun:test:search && npm run bun:test:tooltip && npm run bun:test:cross-target && npm run bun:test:dom && npm run bun:test:ui && npm run bun:test:ui-dom && npm run bun:test:docs && npm run bun:test:automation && npm run bun:test:bundle && npm run bun:test:update && npm run bun:test:launcher && npm run bun:test:migrate && npm run bun:test:linked && npm run bun:test:wrong-svelte",
 		"bun:test:cross-target": "node bin/gpuix-svelte.js --bun test/cross-target.ts",
 		"bun:test:ui": "node bin/gpuix-svelte.js --bun test/ui.ts",
 		"bun:test:ui-dom": "node bin/gpuix-svelte.js --bun test/ui-dom.ts",
@@ -197,6 +200,7 @@
 		"bun:test:compile": "node bin/gpuix-svelte.js --bun test/compile.ts",
 		"bun:test:css": "node bin/gpuix-svelte.js --bun test/css.ts",
 		"bun:test:css-values": "node bin/gpuix-svelte.js --bun test/css-values.ts",
+		"bun:test:tailwind": "node bin/gpuix-svelte.js --bun test/tailwind.ts",
 		"bun:test:module": "node bin/gpuix-svelte.js --bun test/module.ts",
 		"bun:test:lifecycle": "node bin/gpuix-svelte.js --bun test/lifecycle.ts",
 		"bun:test:teardown": "node bin/gpuix-svelte.js --bun test/teardown.ts",
@@ -217,7 +221,17 @@
 		"bidi-js": "^1.1.0"
 	},
 	"peerDependencies": {
-		"svelte": "^5.59.1"
+		"@tailwindcss/node": "^4.3.0",
+		"@tailwindcss/oxide": "^4.3.0",
+		"lightningcss": "^1.30.0",
+		"svelte": "^5.59.1",
+		"tailwindcss": "^4.3.0"
+	},
+	"peerDependenciesMeta": {
+		"@tailwindcss/node": { "optional": true },
+		"@tailwindcss/oxide": { "optional": true },
+		"lightningcss": { "optional": true },
+		"tailwindcss": { "optional": true }
 	},
 	"workspaces": [
 		"packages/ui"
@@ -232,6 +246,8 @@
 		"@lezer/highlight": "^1.2.5",
 		"@replit/codemirror-lang-svelte": "^6.0.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
+		"@tailwindcss/node": "^4.3.3",
+		"@tailwindcss/oxide": "^4.3.3",
 		"@types/adm-zip": "^0.5.8",
 		"@types/bun": "^1.4.3",
 		"@types/node": "^26.6.5",
@@ -240,9 +256,11 @@
 		"eslint-plugin-svelte": "^3.23.1",
 		"globals": "^17.13.0",
 		"happy-dom": "^21.0.4",
+		"lightningcss": "^1.33.0",
 		"marked": "^18.1.1",
 		"svelte": "^5.59.1",
 		"svelte-check": "^4.7.6",
+		"tailwindcss": "^4.3.3",
 		"typescript": "^5.9.3",
 		"typescript-eslint": "^8.71.2",
 		"vite": "^8.3.6"

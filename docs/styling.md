@@ -605,6 +605,58 @@ depends on a query, and the dependent elements are restyled only when a query's 
 `media_query('(max-width: 700px)')` in the [Guide](guide.md#media-queries) answers the same
 question from JavaScript.
 
+## Tailwind CSS
+
+`gpuix-svelte/tailwind` builds a Tailwind CSS v4 stylesheet for a window. Install `tailwindcss`,
+`@tailwindcss/node` and `@tailwindcss/oxide` beside gpuix-svelte, then build and register the sheet
+before rendering:
+
+```ts
+import { render } from 'gpuix-svelte';
+import { root_style, tailwind } from 'gpuix-svelte/tailwind';
+import App from './App.svelte';
+
+const sheet = await tailwind('./app.css', { sources: ['./src'] });
+render(App, { title: 'My app', rootStyle: root_style(sheet) });
+```
+
+`app.css` is the stylesheet a web build would use (`@import 'tailwindcss';`, `@theme`, `:root`
+variables), and `sources` are the directories scanned for class names. Tailwind compiles it as for
+a browser, then each utility becomes a one-class rule in a global sheet, ranked in Tailwind's order
+whatever order the `class` attribute names them in. Theme values are inlined; the app's own `:root`
+variables and Tailwind's composition variables (`--tw-shadow`, `--tw-ring-color`, the gradient stops)
+stay variables, so `shadow-sm ring-2 ring-ring/50` or `bg-linear-to-r from-a to-b` compose per element
+as in a browser, and a `.dark` class declaring a palette switches what is inside it. `sheet.dropped`
+lists the utilities in your sources that can't reach GPUI, and `sheet.approximated` the ones that
+render differently, with why.
+
+How the rest of this page applies to Tailwind:
+
+- `hover:`, `active:`, `focus-visible:` and breakpoints (`md:`, `max-lg:`, `min-[600px]:`) work.
+  `focus:` reads as `focus-visible:`, because GPUI reports keyboard focus only. A state utility that
+  declares a variable (`focus-visible:ring-ring/50`) has it renamed for its state, so it still colours
+  the ring that state draws.
+- A variant whose selector is an ancestor class (`dark:` through `@custom-variant dark (&:is(.dark *))`)
+  works inside an element with that class. Outside it the declaration reads an unset variable, so
+  the renderer warns once that `--tw-in-dark` is not defined.
+- Every other variant needs a selector GPUI can't match and is dropped: `group-*`, `peer-*`, `data-*`,
+  `aria-*`, `has-*`, `first:`/`last:`/`odd:`, `disabled:`, `placeholder:`, `*:`, `[&_svg]:`, `before:`/`after:`.
+- `hidden` is `visibility: hidden`, which keeps the element's box: GPUI has no `display: none`. Use `{#if}`.
+- `space-x-*` and `space-y-*` select the children, so they become a `column-gap`, or a flex column with
+  a `row-gap`.
+- What the base layer's `*` rule sets (`border-color`, `outline-color`, `scrollbar-color`,
+  `scrollbar-width`) is repeated on each utility that needs it, since GPUI inherits none of them.
+  `html` and `body` rules come back through `root_style(sheet)`, which keeps the root filling the window, and a system font stack is left to GPUI's
+  default font: GPUI takes one family, which has to be one it can load.
+- A `text-*` size brings its line height in pixels; a unitless `leading-*` is dropped, as GPUI would
+  read it as pixels.
+- Tailwind's composition variables are declared with `@property { inherits: false }`, and gpuix-svelte
+  inherits every variable, so a child that reads one it doesn't set (a `ring-1` inside a `shadow-md`)
+  sees its parent's.
+- `transition`, `animate-*`, `transform`/`translate-*`/`scale-*`/`rotate-*`, `z-*`, `tracking-*`,
+  `italic`, `uppercase`, `mx-auto`, `left-1/2`, `col-span-*` and arbitrary values in `em`, `vh` or
+  `vw` have nothing in GPUI to land on and are dropped.
+
 ## Seeing it for yourself
 
 The repository's [styling playground](../examples/styling-playground) renders each style string

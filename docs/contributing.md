@@ -42,6 +42,7 @@ npm run demo:dom          # here in a browser DOM through Vite (-- --build-only 
 npm run demo:ui           # the UI toolkit's showcase (packages/ui/showcase) in a GPUI window, and
 npm run demo:ui-dom       # the same through Vite (-- --build-only writes dist/dom-showcase)
 npm run demo:ui-app       # Orbit (examples/ui-app), a small app built from the toolkit: the picture atop ui.md
+npm run demo:tailwind     # Tailwind CSS v4 utilities through gpuix-svelte/tailwind (examples/tailwind): shadows, rings, gradients, dark:
 npm run tutorial          # interactive onboarding guide: 12 steps with live samples and quizzes
 npm run typecheck         # tsc, then svelte-check for the GPUI markup and again for the DOM components
 npm test                  # typecheck, then every test suite except automation-live, linux-icon and coverage

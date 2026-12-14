@@ -83,7 +83,17 @@ export type StyleRule = { pseudo: Pseudo; vars?: Record<string, string> } & (
  * A `StyleRule` with the selector `compile.ts` accepted: classes and at most one tag. `media` holds the
  * `@media` preludes the rule sits under, outermost first, every one of which has to hold for it to apply.
  */
-export type ClassRule = StyleRule & { classes: string[]; tag: string | null; media?: string[] };
+export type ClassRule = StyleRule & {
+	classes: string[];
+	tag: string | null;
+	media?: string[];
+	/**
+	 * Rank across every sheet, for a global utility sheet such as the one `gpuix-svelte/tailwind` registers, whose
+	 * rules have to win in stylesheet order rather than in the order the `class` attribute names them. A rule without
+	 * one comes after every rule with one, as a component's scoped rule outranks a utility in a browser.
+	 */
+	order?: number;
+};
 
 /**
  * One `:root` rule's custom properties, named without the `--`. `important` holds the ones declared
