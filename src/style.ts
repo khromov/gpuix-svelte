@@ -6,6 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
+import { convert_colors, evaluate_math } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -381,6 +382,7 @@ function accepts(key: string, value: StyleValue) {
  * so drop it and say so once per property.
  */
 function assign(out: GpuiStyle, key: string, value: string) {
+	if (/\b(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
 		const ratio = RATIO.exec(value);
@@ -469,8 +471,9 @@ export function parse_css_text(css: string | null | undefined, from: Scope | nul
 		// A custom property styles nothing itself: `declare_vars` has it.
 		if (property.startsWith('--')) continue;
 
-		const value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
+		let value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
+		if (/\b(?:calc|min|max|clamp)\(/i.test(value)) value = evaluate_math(value);
 
 		const key = camel(property);
 		if (!expand(out, key, value)) assign(out, key, value);
