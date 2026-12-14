@@ -6,6 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
+import { convert_colors, evaluate_math, parse_box_shadow, parse_linear_gradient } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -375,12 +376,42 @@ function accepts(key: string, value: StyleValue) {
 	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
 }
 
+function warn_once(key: string, message: string) {
+	if (warned.has(key)) return;
+	warned.add(key);
+	console.warn(`[gpuix-svelte] ${message}`);
+}
+
+/** The two struct-valued keys CSS text can reach: a shadow list, and a gradient on `background`. */
+function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
+	if (key === 'boxShadow') {
+		const shadows = parse_box_shadow(value);
+		if (shadows === null) warn_once(key, `dropped unsupported style value \`${key}: ${value}\``);
+		else put(out, key, shadows);
+		return true;
+	}
+	if ((key === 'background' || key === 'backgroundImage') && /gradient\(/i.test(value)) {
+		const gradient = parse_linear_gradient(value);
+		if (gradient === null) {
+			warn_once(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
+			return true;
+		}
+		const { dropped_stops, ...background } = gradient;
+		if (dropped_stops > 0) warn_once(`${key}:stops`, `GPUI paints a gradient's first and last stops only, so \`${value}\` lost ${dropped_stops}`);
+		put(out, 'background', background);
+		return true;
+	}
+	return key === 'backgroundImage' && value.trim() === 'none';
+}
+
 /**
  * A value GPUI's deserializer would reject (`1em`, `12px 24px`, `50%` on a
  * pixel-only key) throws out of `applyBatch` and takes the whole frame with it,
  * so drop it and say so once per property.
  */
 function assign(out: GpuiStyle, key: string, value: string) {
+	if (/\b(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
+	if (assign_struct(out, key, value)) return;
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
 		const ratio = RATIO.exec(value);
@@ -469,8 +500,9 @@ export function parse_css_text(css: string | null | undefined, from: Scope | nul
 		// A custom property styles nothing itself: `declare_vars` has it.
 		if (property.startsWith('--')) continue;
 
-		const value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
+		let value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
+		if (/\b(?:calc|min|max|clamp)\(/i.test(value)) value = evaluate_math(value);
 
 		const key = camel(property);
 		if (!expand(out, key, value)) assign(out, key, value);

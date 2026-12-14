@@ -4,7 +4,7 @@
  */
 
 import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } from '@gpuix/native';
-import type { DebugFrameOverlayMode } from '@gpuix/native/host';
+import type { BoxShadow, DebugFrameOverlayMode, LinearGradientBackground } from '@gpuix/native/host';
 import type { Component } from 'svelte';
 
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
@@ -60,7 +60,7 @@ export type PixelFormat = 'rgba' | 'bgra';
 
 /** What `setStyle` ships: camelCase keys, bare-number lengths, `hover`/`active`/`focusVisible` nested. */
 export interface GpuiStyle {
-	[key: string]: StyleValue | GpuiStyle | undefined;
+	[key: string]: StyleValue | GpuiStyle | BoxShadow[] | LinearGradientBackground | undefined;
 	hover?: GpuiStyle;
 	active?: GpuiStyle;
 	focusVisible?: GpuiStyle;
@@ -83,7 +83,17 @@ export type StyleRule = { pseudo: Pseudo; vars?: Record<string, string> } & (
  * A `StyleRule` with the selector `compile.ts` accepted: classes and at most one tag. `media` holds the
  * `@media` preludes the rule sits under, outermost first, every one of which has to hold for it to apply.
  */
-export type ClassRule = StyleRule & { classes: string[]; tag: string | null; media?: string[] };
+export type ClassRule = StyleRule & {
+	classes: string[];
+	tag: string | null;
+	media?: string[];
+	/**
+	 * Rank across every sheet, for a global utility sheet such as the one `gpuix-svelte/tailwind` registers, whose
+	 * rules have to win in stylesheet order rather than in the order the `class` attribute names them. A rule without
+	 * one comes after every rule with one, as a component's scoped rule outranks a utility in a browser.
+	 */
+	order?: number;
+};
 
 /**
  * One `:root` rule's custom properties, named without the `--`. `important` holds the ones declared
