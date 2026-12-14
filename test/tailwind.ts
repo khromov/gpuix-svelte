@@ -50,7 +50,7 @@ const s = await sheet([
 	'flex-1', 'border', 'border-b', 'truncate', 'w-1/2', 'h-[42px]', 'h-screen', 'grid-cols-3', 'opacity-50',
 	'hover:bg-background', 'focus-visible:ring-2', 'focus-visible:ring-ring/50', 'shadow-sm', 'ring-1', 'md:flex',
 	'hidden', 'overflow-y-auto', 'space-y-2', 'gap-y-2', 'bg-linear-to-r', 'from-background', 'to-foreground',
-	'mx-auto', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
+	'mx-auto', 'space-y-1.5', 'space-x-[3px]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
 ]);
 
 // --- the sheet ---------------------------------------------------------------------------
@@ -103,6 +103,7 @@ check('later utilities win whatever the class order', style_of(s, 'p-4 px-2'), s
 check('.dark switches the palette for what is inside it', s.rules.dark[0].vars, { background: 'oklch(0% 0 0)', foreground: 'oklch(100% 0 0)' });
 check('hidden is invisible, and says why', [style_of(s, 'hidden'), 'hidden' in s.approximated], [{ visibility: 'hidden' }, true]);
 check('space-y becomes a gap', [style_of(s, 'space-y-2'), 'space-y-2' in s.approximated], [{ display: 'flex', flexDirection: 'column', rowGap: 8 }, true]);
+check('from its own value, with no gap utility in the sources', [style_of(s, 'space-y-1.5'), style_of(s, 'space-x-[3px]')], [{ display: 'flex', flexDirection: 'column', rowGap: 6 }, { columnGap: 3 }]);
 check("the html and body styles become the root style, leaving Tailwind's system font stack to GPUI", s.root_style, 'line-height: 24px; background-color: var(--background); color: var(--foreground)');
 check('dark: applies inside .dark only', [style_of(s, 'dark:bg-red-500'), /^#/.test(String(style_of(s, 'dark dark:bg-red-500').backgroundColor))], [{}, true]);
 check('what GPUI cannot match is reported', ['mx-auto', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1'].every((name) => s.dropped.includes(name)), true);
@@ -123,4 +124,4 @@ check('a mounted element resolves its utilities', find_test_id('card')?.style, {
 check('inside .dark the palette switches', find_test_id('dark-card')?.style?.backgroundColor, '#000000');
 } else console.log('tailwind: no TestGpuixRenderer here, so the mounted checks are skipped');
 
-finish('tailwind', mounted ? 35 : 33);
+finish('tailwind', mounted ? 36 : 34);

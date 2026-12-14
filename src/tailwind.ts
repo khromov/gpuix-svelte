@@ -355,6 +355,8 @@ export function flatten(css: string): TailwindSheet {
 	const sheet: TailwindSheet = { rules: {}, root: [], root_style: '', dropped: [], approximated: {} };
 	const dropped = new Set<string>();
 	const markers = new Set<string>();
+	/** Where a dropped utility sat in Tailwind's order, for an approximation to take its place. */
+	const dropped_at = new Map<string, number>();
 	let order = 0;
 	const add = (name: string, rule: Omit<ClassRule, 'classes' | 'tag'>) =>
 		(sheet.rules[name] ??= []).push({ classes: [name], tag: null, ...rule } as ClassRule);
@@ -371,7 +373,10 @@ export function flatten(css: string): TailwindSheet {
 			const selector = simple_selector(complex);
 			const name = selector?.[0] ?? first_class(complex);
 			if (selector === null) {
-				if (name !== null) dropped.add(unescape(name));
+				if (name !== null) {
+					dropped.add(unescape(name));
+					if (!dropped_at.has(unescape(name))) dropped_at.set(unescape(name), order);
+				}
 				continue;
 			}
 			const [, pseudo, ancestor] = selector;
@@ -440,11 +445,14 @@ export function flatten(css: string): TailwindSheet {
 
 	// `space-x-*`/`space-y-*` select the children, which GPUI can't; on a flex container a gap is the same spacing.
 	for (const name of [...dropped]) {
-		const m = /^(-?)space-([xy])-(.+)$/.exec(name);
-		const gap = m && sheet.rules[`gap-${m[2]}-${m[3]}`]?.[0];
-		if (!m || m[1] || !gap) continue;
-		const vertical = m[2] === 'y';
-		add(name, { pseudo: null, css: `${vertical ? 'display: flex; flex-direction: column; ' : ''}${gap.css}`, order: gap.order! - 0.5 });
+		const m = /^space-([xy])-(.+)$/.exec(name);
+		if (!m) continue;
+		const arbitrary = /^\[(.+)\]$/.exec(m[2])?.[1].replace(/_/g, ' ');
+		const step = m[2] === 'px' ? '1px' : /^\d+(?:\.\d+)?$/.test(m[2]) ? `calc(var(--spacing) * ${m[2]})` : arbitrary;
+		const gap = step === undefined ? null : inline(step);
+		if (gap === null || !/^[\d.]+px$/.test(gap)) continue;
+		const vertical = m[1] === 'y';
+		add(name, { pseudo: null, css: `${vertical ? 'display: flex; flex-direction: column; row-gap' : 'column-gap'}: ${gap}`, order: (dropped_at.get(name) ?? order) - 0.5 });
 		sheet.approximated[name] = `a ${vertical ? 'flex column with a row-gap' : 'column-gap'}, since GPUI can't select the children`;
 		dropped.delete(name);
 	}
