@@ -50,7 +50,7 @@ const s = await sheet([
 	'flex-1', 'border', 'border-b', 'truncate', 'w-1/2', 'h-[42px]', 'h-screen', 'grid-cols-3', 'opacity-50',
 	'hover:bg-background', 'focus-visible:ring-2', 'focus-visible:ring-ring/50', 'shadow-sm', 'ring-1', 'md:flex',
 	'hidden', 'overflow-y-auto', 'space-y-2', 'gap-y-2', 'bg-linear-to-r', 'from-background', 'to-foreground',
-	'mx-auto', 'grid', 'static', 'sticky', 'sm:inline', 'space-y-1.5', 'space-x-[3px]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
+	'mx-auto', 'grid', 'static', 'sticky', 'sm:inline', '-translate-x-full', 'md:translate-x-0', 'space-y-1.5', 'space-x-[3px]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'dark'
 ]);
 
 // --- the sheet ---------------------------------------------------------------------------
@@ -71,6 +71,8 @@ check('border takes the base layer colour', style_of(s, 'border'), { borderColor
 check('so does one side', style_of(s, 'border-b').borderColor, '#eee');
 check('truncate', style_of(s, 'truncate'), { textOverflow: 'ellipsis', whiteSpace: 'nowrap', overflow: 'hidden' });
 check('sizes keep percent', [style_of(s, 'w-1/2'), style_of(s, 'h-[42px]'), style_of(s, 'h-screen')], [{ width: '50%' }, { height: 42 }, { height: '100%' }]);
+check('a drawer translated away is hidden', style_of(s, '-translate-x-full'), { visibility: 'hidden' });
+check('the breakpoint shows it', s.rules['md:translate-x-0']?.[0].css, 'visibility: visible');
 check('static and sticky are relative, so md:static undoes a fixed', [style_of(s, 'static'), style_of(s, 'sticky')], [{ position: 'relative' }, { position: 'relative' }]);
 check('grid columns are a count', style_of(s, 'grid-cols-3'), { gridTemplateColumns: 3 });
 check('opacity percent', style_of(s, 'opacity-50'), { opacity: 0.5 });
@@ -130,4 +132,4 @@ check('a mounted element resolves its utilities', find_test_id('card')?.style, {
 check('inside .dark the palette switches', find_test_id('dark-card')?.style?.backgroundColor, '#000000');
 } else console.log('tailwind: no TestGpuixRenderer here, so the mounted checks are skipped');
 
-finish('tailwind', mounted ? 39 : 37);
+finish('tailwind', mounted ? 41 : 39);

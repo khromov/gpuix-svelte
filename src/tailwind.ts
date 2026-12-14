@@ -404,6 +404,15 @@ export function flatten(css: string): TailwindSheet {
 			// `hidden sm:inline` and `md:flex` show what `hidden` hid, even with a display GPUI lacks (`inline`, `block`).
 			const shows = (media.length > 0 || pseudo !== null || ancestor !== null) && decls.some((d) => d.property === 'display' && d.value.trim() !== 'none');
 			if (shows) lowered.unshift(['visibility', `${gate}visible`], ['position', `${gate}relative`]);
+			// GPUI has no transforms. A drawer hides by translating itself a whole width away (`-translate-x-full`) and
+			// comes back at 0 (`md:translate-x-0`), so those two read as hidden and shown; other translates are dropped.
+			if (decls.some((d) => d.property === 'translate' || d.property === 'transform')) {
+				const shift = decls.find((d) => /^--tw-translate-[xy]$/.test(d.property))?.value.trim();
+				if (shift && /^-?100%$/.test(shift)) {
+					lowered.push(['visibility', `${gate}hidden`]);
+					approx('GPUI has no transforms, so a translate by the whole size hides it, as a drawer does');
+				} else if (shift && /^0(?:px)?$/.test(shift)) lowered.push(['visibility', `${gate}visible`]);
+			}
 			if (lowered.length === 0 && Object.keys(vars).length === 0) {
 				dropped.add(name!);
 				continue;
