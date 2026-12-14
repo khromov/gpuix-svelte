@@ -6,7 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
-import { convert_colors, evaluate_math, parse_box_shadow } from './css-values.ts';
+import { convert_colors, evaluate_math, parse_box_shadow, parse_linear_gradient } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -382,7 +382,7 @@ function warn_once(key: string, message: string) {
 	console.warn(`[gpuix-svelte] ${message}`);
 }
 
-/** The struct-valued key CSS text can reach: a shadow list. */
+/** The two struct-valued keys CSS text can reach: a shadow list, and a gradient on `background`. */
 function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 	if (key === 'boxShadow') {
 		const shadows = parse_box_shadow(value);
@@ -390,7 +390,18 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 		else put(out, key, shadows);
 		return true;
 	}
-	return false;
+	if ((key === 'background' || key === 'backgroundImage') && /gradient\(/i.test(value)) {
+		const gradient = parse_linear_gradient(value);
+		if (gradient === null) {
+			warn_once(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
+			return true;
+		}
+		const { dropped_stops, ...background } = gradient;
+		if (dropped_stops > 0) warn_once(`${key}:stops`, `GPUI paints a gradient's first and last stops only, so \`${value}\` lost ${dropped_stops}`);
+		put(out, 'background', background);
+		return true;
+	}
+	return key === 'backgroundImage' && value.trim() === 'none';
 }
 
 /**

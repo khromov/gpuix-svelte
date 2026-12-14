@@ -247,7 +247,7 @@ const box = renderer.createElement('div');
 renderer.setAttribute(
 	box,
 	'style',
-	'padding: 12px 24px; border-radius: 4px 8px; font-size: 1rem; margin: 0 auto; box-shadow: 0 1px 2px #000, inset 0 0 0 1px oklch(1 0 0)'
+	'padding: 12px 24px; border-radius: 4px 8px; font-size: 1rem; margin: 0 auto; box-shadow: 0 1px 2px #000, inset 0 0 0 1px oklch(1 0 0); background: linear-gradient(to right in oklab, #000, color-mix(in oklab, #fff 50%, transparent))'
 );
 renderer.insert(root, box, anchor);
 const label = renderer.createElement('text');

@@ -4,7 +4,7 @@
  */
 
 import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } from '@gpuix/native';
-import type { BoxShadow, DebugFrameOverlayMode } from '@gpuix/native/host';
+import type { BoxShadow, DebugFrameOverlayMode, LinearGradientBackground } from '@gpuix/native/host';
 import type { Component } from 'svelte';
 
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
@@ -60,7 +60,7 @@ export type PixelFormat = 'rgba' | 'bgra';
 
 /** What `setStyle` ships: camelCase keys, bare-number lengths, `hover`/`active`/`focusVisible` nested. */
 export interface GpuiStyle {
-	[key: string]: StyleValue | GpuiStyle | BoxShadow[] | undefined;
+	[key: string]: StyleValue | GpuiStyle | BoxShadow[] | LinearGradientBackground | undefined;
 	hover?: GpuiStyle;
 	active?: GpuiStyle;
 	focusVisible?: GpuiStyle;

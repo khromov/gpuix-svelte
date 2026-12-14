@@ -1,11 +1,11 @@
 /**
  * CSS value syntax GPUI has a field for but no parser of its own: calc() and friends, the oklch() and
- * color-mix() colours Tailwind v4 writes and box-shadow. Each is
+ * color-mix() colours Tailwind v4 writes, box-shadow and a two-stop linear-gradient(). Each is
  * checked on its own and then through parse_css_text, with the variables Tailwind composes them from.
  */
 
 import { parse_css_text } from 'gpuix-svelte';
-import { convert_colors, evaluate_math, parse_box_shadow, parse_color, to_hex } from '../src/css-values.ts';
+import { convert_colors, evaluate_math, parse_box_shadow, parse_color, parse_linear_gradient, to_hex } from '../src/css-values.ts';
 import { check, finish } from 'gpuix-svelte/test';
 
 const hex = (color: string) => {
@@ -49,6 +49,31 @@ check("Tailwind's empty placeholders paint nothing and are left out", parse_box_
 check('none clears', parse_box_shadow('none'), []);
 check('nonsense is null', parse_box_shadow('1px wobble 2px'), null);
 
+// --- linear-gradient -----------------------------------------------------------
+check('a side and two stops', parse_linear_gradient('linear-gradient(to right, #000, #fff)'), {
+	type: 'linear-gradient',
+	angle: 90,
+	stops: [
+		{ color: '#000000', position: 0 },
+		{ color: '#ffffff', position: 1 }
+	],
+	dropped_stops: 0
+});
+check('an angle, an interpolation space and positions', parse_linear_gradient('linear-gradient(45deg in oklab, oklch(1 0 0) 10%, #000 90%)'), {
+	type: 'linear-gradient',
+	angle: 45,
+	stops: [
+		{ color: '#ffffff', position: 0.1 },
+		{ color: '#000000', position: 0.9 }
+	],
+	colorSpace: 'oklab',
+	dropped_stops: 0
+});
+check('no direction points down', parse_linear_gradient('linear-gradient(#f00, #00f)')?.angle, 180);
+check('a corner', parse_linear_gradient('linear-gradient(to top right, #000, #fff)')?.angle, 45);
+check('a third stop is dropped and counted', parse_linear_gradient('linear-gradient(#000, #888, #fff)')?.dropped_stops, 1);
+check('radial gradients are not linear ones', parse_linear_gradient('radial-gradient(#000, #fff)'), null);
+
 // --- through parse_css_text ------------------------------------------------------
 check('calc() reaches a length key as a number', parse_css_text('padding: calc(.25rem * 4) calc(1rem / 2); height: calc(100% - 1px)'), {
 	paddingTop: 16,
@@ -63,4 +88,16 @@ check('oklch() reaches a colour key as hex', parse_css_text('color: oklch(1 0 0)
 check('box-shadow becomes the shadow list', parse_css_text('box-shadow: 0 1px 2px #000'), {
 	boxShadow: [{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: 0, color: '#000000' }]
 });
-finish('css-values', 29);
+check('background-image: linear-gradient() lands on background', parse_css_text('background-image: linear-gradient(to bottom, #000, #fff)'), {
+	background: {
+		type: 'linear-gradient',
+		angle: 180,
+		stops: [
+			{ color: '#000000', position: 0 },
+			{ color: '#ffffff', position: 1 }
+		]
+	}
+});
+check('background-image: none is quietly nothing', parse_css_text('background-image: none'), {});
+
+finish('css-values', 37);

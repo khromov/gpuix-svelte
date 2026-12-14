@@ -1,10 +1,10 @@
 /**
  * CSS value syntax GPUI has a field for but no parser: `calc()` and its relatives, the colour
- * spaces Tailwind v4 and shadcn write in (`oklch()`, `oklab()`, `color-mix()`) and
- * `box-shadow`. Everything here is pure, so style.ts calls it after `var()`s resolve.
+ * spaces Tailwind v4 and shadcn write in (`oklch()`, `oklab()`, `color-mix()`), `box-shadow` and a
+ * two-stop `linear-gradient()`. Everything here is pure, so style.ts calls it after `var()`s resolve.
  */
 
-import type { BoxShadow } from '@gpuix/native/host';
+import type { BoxShadow, LinearGradientBackground } from '@gpuix/native/host';
 
 /** The argument list of the call whose `(` is at `open`, and the index just past its `)`. */
 export function args_at(value: string, open: number): [string, number] {
@@ -298,4 +298,82 @@ export function parse_box_shadow(value: string): BoxShadow[] | null {
 		shadows.push({ offsetX, offsetY, blurRadius, spreadRadius, color: to_hex(color), ...(inset && { inset }) });
 	}
 	return shadows;
+}
+
+// --- linear-gradient() -------------------------------------------------------
+
+const SIDES: Record<string, number> = { top: 0, right: 90, bottom: 180, left: 270 };
+
+function angle(token: string): number | null {
+	const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)?$/i.exec(token);
+	if (!m) return null;
+	const n = parseFloat(m[1]);
+	switch (m[2]?.toLowerCase()) {
+		case 'turn':
+			return n * 360;
+		case 'rad':
+			return (n * 180) / Math.PI;
+		case 'grad':
+			return n * 0.9;
+		default:
+			return m[2] || n === 0 ? n : null;
+	}
+}
+
+/** `to right`, `to top left` and so on; a corner is read as the 45° diagonal. */
+function side_angle(words: string[]): number | null {
+	const angles = words.map((w) => SIDES[w]);
+	if (angles.length === 0 || angles.length > 2 || angles.some((a) => a === undefined)) return null;
+	if (angles.length === 1) return angles[0];
+	const [a, b] = angles.sort((x, y) => x - y);
+	return b - a === 270 ? 315 : (a + b) / 2;
+}
+
+export type Gradient = LinearGradientBackground & { dropped_stops: number };
+
+/**
+ * `linear-gradient([<angle> | to <side>] [in <space>], <stop>, <stop>...)`. GPUI paints two stops,
+ * so with more the first and last are kept and `dropped_stops` says how many went.
+ */
+export function parse_linear_gradient(value: string): Gradient | null {
+	const m = /^(?:repeating-)?linear-gradient\(/i.exec(value.trim());
+	if (!m || m[0].startsWith('repeating')) return null;
+	const [args, end] = args_at(value.trim(), m[0].length - 1);
+	if (end !== value.trim().length) return null;
+	const parts = split_top(args, ',');
+
+	let degrees = 180;
+	let colorSpace: LinearGradientBackground['colorSpace'];
+	const first = parts[0].toLowerCase().split(/\s+/);
+	const space_at = first.indexOf('in');
+	const direction = space_at === -1 ? first : first.slice(0, space_at);
+	const space = space_at === -1 ? null : first[space_at + 1];
+	const is_direction = space !== null || direction[0] === 'to' || (direction.length === 1 && angle(direction[0]) !== null);
+	if (is_direction) {
+		parts.shift();
+		if (direction.length > 0) {
+			const read = direction[0] === 'to' ? side_angle(direction.slice(1)) : direction.length === 1 ? angle(direction[0]) : null;
+			if (read === null) return null;
+			degrees = read;
+		}
+		if (space) colorSpace = space.startsWith('ok') ? 'oklab' : 'srgb';
+	}
+
+	const stops = parts.map((part) => {
+		const tokens = split_top(part, ' ');
+		const position = tokens.length > 1 && /%$/.test(tokens.at(-1)!) ? parseFloat(tokens.pop()!) / 100 : null;
+		return { color: parse_color(tokens.join(' ')), position };
+	});
+	if (stops.length < 2 || stops.some((s) => s.color === null)) return null;
+	const [from, to] = [stops[0], stops.at(-1)!];
+	return {
+		type: 'linear-gradient',
+		angle: degrees,
+		stops: [
+			{ color: to_hex(from.color!), position: clamp01(from.position ?? 0) },
+			{ color: to_hex(to.color!), position: clamp01(to.position ?? 1) }
+		],
+		...(colorSpace && { colorSpace }),
+		dropped_stops: stops.length - 2
+	};
 }
