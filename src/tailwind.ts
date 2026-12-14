@@ -452,7 +452,9 @@ export function flatten(css: string): TailwindSheet {
 		const gap = step === undefined ? null : inline(step);
 		if (gap === null || !/^[\d.]+px$/.test(gap)) continue;
 		const vertical = m[1] === 'y';
-		add(name, { pseudo: null, css: `${vertical ? 'display: flex; flex-direction: column; row-gap' : 'column-gap'}: ${gap}`, order: (dropped_at.get(name) ?? order) - 0.5 });
+		// A block container becomes a flex column for its gap to apply, ranked before every utility so an explicit `grid` or `flex` wins.
+		if (vertical) add(name, { pseudo: null, css: 'display: flex; flex-direction: column', order: -1 });
+		add(name, { pseudo: null, css: `${vertical ? 'row-gap' : 'column-gap'}: ${gap}`, order: (dropped_at.get(name) ?? order) - 0.5 });
 		sheet.approximated[name] = `a ${vertical ? 'flex column with a row-gap' : 'column-gap'}, since GPUI can't select the children`;
 		dropped.delete(name);
 	}
