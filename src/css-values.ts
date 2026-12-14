@@ -1,8 +1,10 @@
 /**
  * CSS value syntax GPUI has a field for but no parser: `calc()` and its relatives, the colour
- * spaces Tailwind v4 and shadcn write in (`oklch()`, `oklab()`, `color-mix()`).
- * Everything here is pure, so style.ts calls it after `var()`s resolve.
+ * spaces Tailwind v4 and shadcn write in (`oklch()`, `oklab()`, `color-mix()`) and
+ * `box-shadow`. Everything here is pure, so style.ts calls it after `var()`s resolve.
  */
+
+import type { BoxShadow } from '@gpuix/native/host';
 
 /** The argument list of the call whose `(` is at `open`, and the index just past its `)`. */
 export function args_at(value: string, open: number): [string, number] {
@@ -261,4 +263,39 @@ export function convert_colors(value: string): string {
 		if (color) value = value.slice(0, m.index) + to_hex(color) + value.slice(end);
 	}
 	return value;
+}
+
+// --- box-shadow --------------------------------------------------------------
+
+const LENGTH = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem)?$/i;
+const px = (token: string) => (/rem$/i.test(token) ? parseFloat(token) * 16 : parseFloat(token));
+
+/**
+ * `none` or a comma list of `[inset] x y [blur [spread]] [color]`. A layer that paints nothing
+ * (Tailwind's `0 0 #0000` placeholders) is left out; null means a layer couldn't be read.
+ */
+export function parse_box_shadow(value: string): BoxShadow[] | null {
+	if (value.trim() === 'none') return [];
+	const shadows: BoxShadow[] = [];
+	for (const layer of split_top(value, ',')) {
+		const lengths: number[] = [];
+		let inset = false;
+		let color: Rgba | null = null;
+		for (const token of split_top(layer, ' ')) {
+			if (token.toLowerCase() === 'inset') inset = true;
+			else if (LENGTH.test(token)) lengths.push(px(token));
+			else if (color !== null) return null;
+			// GPUI has no current colour to hand a shadow, so `currentcolor` reads as the CSS default text colour.
+			else {
+				color = token.toLowerCase() === 'currentcolor' ? [0, 0, 0, 1] : parse_color(token);
+				if (color === null) return null;
+			}
+		}
+		if (lengths.length < 2 || lengths.length > 4) return null;
+		const [offsetX, offsetY, blurRadius = 0, spreadRadius = 0] = lengths;
+		color ??= [0, 0, 0, 1];
+		if (color[3] === 0 || (offsetX === 0 && offsetY === 0 && blurRadius === 0 && spreadRadius === 0)) continue;
+		shadows.push({ offsetX, offsetY, blurRadius, spreadRadius, color: to_hex(color), ...(inset && { inset }) });
+	}
+	return shadows;
 }

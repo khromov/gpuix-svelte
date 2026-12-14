@@ -6,7 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
-import { convert_colors, evaluate_math } from './css-values.ts';
+import { convert_colors, evaluate_math, parse_box_shadow } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -376,6 +376,23 @@ function accepts(key: string, value: StyleValue) {
 	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
 }
 
+function warn_once(key: string, message: string) {
+	if (warned.has(key)) return;
+	warned.add(key);
+	console.warn(`[gpuix-svelte] ${message}`);
+}
+
+/** The struct-valued key CSS text can reach: a shadow list. */
+function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
+	if (key === 'boxShadow') {
+		const shadows = parse_box_shadow(value);
+		if (shadows === null) warn_once(key, `dropped unsupported style value \`${key}: ${value}\``);
+		else put(out, key, shadows);
+		return true;
+	}
+	return false;
+}
+
 /**
  * A value GPUI's deserializer would reject (`1em`, `12px 24px`, `50%` on a
  * pixel-only key) throws out of `applyBatch` and takes the whole frame with it,
@@ -383,6 +400,7 @@ function accepts(key: string, value: StyleValue) {
  */
 function assign(out: GpuiStyle, key: string, value: string) {
 	if (/\b(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
+	if (assign_struct(out, key, value)) return;
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
 		const ratio = RATIO.exec(value);

@@ -1,11 +1,11 @@
 /**
- * CSS value syntax GPUI has a field for but no parser of its own: calc() and friends and the oklch() and
- * color-mix() colours Tailwind v4 writes. Each is
+ * CSS value syntax GPUI has a field for but no parser of its own: calc() and friends, the oklch() and
+ * color-mix() colours Tailwind v4 writes and box-shadow. Each is
  * checked on its own and then through parse_css_text, with the variables Tailwind composes them from.
  */
 
 import { parse_css_text } from 'gpuix-svelte';
-import { convert_colors, evaluate_math, parse_color, to_hex } from '../src/css-values.ts';
+import { convert_colors, evaluate_math, parse_box_shadow, parse_color, to_hex } from '../src/css-values.ts';
 import { check, finish } from 'gpuix-svelte/test';
 
 const hex = (color: string) => {
@@ -38,6 +38,17 @@ check('color-mix of oklch colours', hex('color-mix(in oklch, oklch(1 0 0), oklch
 check('an unknown colour is null', parse_color('rebeccapurple'), null);
 check('convert_colors rewrites in place', convert_colors('1px solid oklch(1 0 0)'), '1px solid #ffffff');
 
+// --- box-shadow ----------------------------------------------------------------
+check('one shadow', parse_box_shadow('0 1px 3px 0 #0000001a'), [{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' }]);
+check('inset, colour first, rem', parse_box_shadow('inset rgb(0 0 0 / 50%) 0 .125rem'), [
+	{ offsetX: 0, offsetY: 2, blurRadius: 0, spreadRadius: 0, color: '#00000080', inset: true }
+]);
+check("Tailwind's empty placeholders paint nothing and are left out", parse_box_shadow('0 0 #0000, 0 0 #0000, 0 1px 2px #000'), [
+	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: 0, color: '#000000' }
+]);
+check('none clears', parse_box_shadow('none'), []);
+check('nonsense is null', parse_box_shadow('1px wobble 2px'), null);
+
 // --- through parse_css_text ------------------------------------------------------
 check('calc() reaches a length key as a number', parse_css_text('padding: calc(.25rem * 4) calc(1rem / 2); height: calc(100% - 1px)'), {
 	paddingTop: 16,
@@ -49,4 +60,7 @@ check('oklch() reaches a colour key as hex', parse_css_text('color: oklch(1 0 0)
 	color: '#ffffff',
 	borderColor: '#00000080'
 });
-finish('css-values', 23);
+check('box-shadow becomes the shadow list', parse_css_text('box-shadow: 0 1px 2px #000'), {
+	boxShadow: [{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: 0, color: '#000000' }]
+});
+finish('css-values', 29);
