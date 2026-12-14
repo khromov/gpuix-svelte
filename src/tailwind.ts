@@ -125,6 +125,8 @@ const RENAMED: Record<string, string> = {
 };
 const KEYWORD_ALIASES: Record<string, Record<string, string>> = {
 	display: { 'inline-flex': 'flex', 'inline-grid': 'grid' },
+	// GPUI has no `static`; with no offsets `relative` lays out the same, which is what `md:static` undoes a `fixed` for.
+	position: { static: 'relative', sticky: 'relative' },
 	overflow: { clip: 'hidden' },
 	'overflow-x': { clip: 'hidden' },
 	'overflow-y': { clip: 'hidden' },
