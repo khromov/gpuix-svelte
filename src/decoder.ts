@@ -4,7 +4,7 @@ import type { NativeSink, ShadowNode, WindowNative } from "./types.ts";
 import { readFileSync } from "node:fs";
 
 export function decodeJXL(node: ShadowNode, property: string, value: unknown, native: NativeSink | null = null): boolean {
-  if (node.name === 'img' && property === 'src' && typeof value === 'string') {
+  if (node.name === 'img' && property === 'src' && typeof value === 'string' && value.endsWith("jxl")) {
     const transformer = new Transformer(readFileSync(value));
     const { width, height, colorType } = transformer.metadataSync();
     const raw = transformer.rawPixelsSync();
