@@ -4,7 +4,7 @@
  * and colour inheritance are those defaults, checked through the real hit testing.
  */
 
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { renderer, set_native, create_root, commit } from 'gpuix-svelte';
 import { mount_headless, find_test_id, click_test_id, all_text, check, finish } from 'gpuix-svelte/test';
 

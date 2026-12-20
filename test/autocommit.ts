@@ -3,7 +3,7 @@
  * native event behind it has to drain itself or it sits in the queue.
  */
 
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { set_native, create_root, set_auto_commit } from 'gpuix-svelte';
 import { mount_headless, check, finish } from 'gpuix-svelte/test';
 

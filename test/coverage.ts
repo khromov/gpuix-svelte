@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync, existsSync, rmSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { mount, flushSync } from 'svelte';
 import renderer, { set_native, create_root, commit } from '../src/renderer.ts';
 import { check, finish } from 'gpuix-svelte/test';

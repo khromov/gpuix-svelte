@@ -7,8 +7,18 @@
 
 import { mount, unmount, flushSync } from 'svelte';
 import { createSubscriber } from 'svelte/reactivity';
-import type { EventPayload, PathPromptOptions } from '@gpuix/native';
-import type { DebugFrameOverlayMode, DebugFrameOverlayStats, EdgeInsets, WindowInsets, WindowSize } from '@gpuix/native/host';
+import type { EventPayload, PathPromptOptions } from '@gpuix-svelte/native';
+import type {
+	DebugFrameOverlayMode,
+	DebugFrameOverlayStats,
+	EdgeInsets,
+	WindowControlsState,
+	WindowInsets,
+	WindowResizeEdge,
+	WindowSize,
+	WindowState,
+	WindowTiling
+} from '@gpuix-svelte/native/host';
 import type { AnyComponent, DismissLayer, GpuixEvent, GpuiStyle, MediaQueryState, Native, PixelFormat, RenderOptions, ShadowNode, WindowKeyType } from './types.ts';
 import { RESET_CSS } from './reset.ts';
 import { place_layer } from './layers.ts';
@@ -237,6 +247,10 @@ export const toggle_fullscreen = () => {
 	else document.documentElement.requestFullscreen?.().catch(noop);
 };
 
+export const close_window = () => win()?.close?.();
+export const start_window_move: () => void = noop;
+export const start_window_resize: (edge: WindowResizeEdge) => void = noop;
+
 /** A page cannot learn a chosen file's path, so this resolves to null, as it does headlessly. */
 export const prompt_for_paths: (options?: PathPromptOptions) => Promise<string[] | null> = async () => null;
 
@@ -458,6 +472,51 @@ export const window_insets: Readonly<WindowInsets> = {
 	}
 };
 
+const fullscreen_changed = createSubscriber((update) => {
+	const document = doc();
+	if (!document) return;
+	document.addEventListener('fullscreenchange', update);
+	return () => document.removeEventListener('fullscreenchange', update);
+});
+
+const active_changed = createSubscriber((update) => {
+	const target = win();
+	const document = doc();
+	if (!target || !document) return;
+	target.addEventListener('focus', update);
+	target.addEventListener('blur', update);
+	document.addEventListener('visibilitychange', update);
+	return () => {
+		target.removeEventListener('focus', update);
+		target.removeEventListener('blur', update);
+		document.removeEventListener('visibilitychange', update);
+	};
+});
+
+/** The browser draws its own window frame; `fullscreen` and `active` stay reactive through DOM events. */
+export const window_state: Readonly<WindowState> = {
+	get decorations() {
+		return 'server';
+	},
+	get tiling(): WindowTiling {
+		return { top: false, right: false, bottom: false, left: false };
+	},
+	get controls(): WindowControlsState {
+		return { minimize: false, maximize: false, fullscreen: Boolean(doc()?.fullscreenEnabled), windowMenu: false };
+	},
+	get maximized() {
+		return false;
+	},
+	get fullscreen() {
+		fullscreen_changed();
+		return Boolean(doc()?.fullscreenElement);
+	},
+	get active() {
+		active_changed();
+		return Boolean(doc()?.hasFocus?.());
+	}
+};
+
 export type {
 	MediaQueryState,
 	ShadowNode,
@@ -480,4 +539,17 @@ export type {
 	PixelFormat,
 	AnyComponent
 } from './types.ts';
-export type { GpuixTheme, HighlightSpec, MotionProps, DebugFrameOverlayMode, DebugFrameOverlayStats, WindowSize, WindowInsets, EdgeInsets } from '@gpuix/native/host';
+export type {
+	GpuixTheme,
+	HighlightSpec,
+	MotionProps,
+	DebugFrameOverlayMode,
+	DebugFrameOverlayStats,
+	WindowSize,
+	WindowInsets,
+	EdgeInsets,
+	WindowState,
+	WindowControlsState,
+	WindowTiling,
+	WindowResizeEdge
+} from '@gpuix-svelte/native/host';

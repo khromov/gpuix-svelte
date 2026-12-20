@@ -4,8 +4,8 @@
  * that every test used to spell out, bound to whatever native the renderer holds.
  */
 
-import { TestGpuixRenderer, hasTestGpuixRenderer, type ElementBounds, type EventPayload, type HighlightMatch } from '@gpuix/native';
-import type { A11yTreeDump, A11yTreeNode } from '@gpuix/native/testing';
+import { TestGpuixRenderer, hasTestGpuixRenderer, type ElementBounds, type EventPayload, type HighlightMatch } from '@gpuix-svelte/native';
+import type { A11yTreeDump, A11yTreeNode } from '@gpuix-svelte/native/testing';
 import { mount, unmount, flushSync, type Component } from 'svelte';
 import renderer, { set_native, set_tab_navigation, get_native, commit, dispatch, unwrap_text } from './renderer.ts';
 import { create_window_root } from './titlebar.ts';
@@ -105,7 +105,7 @@ export function mount_headless<Exports extends Record<string, unknown> = Record<
 	{ props = {}, width, height, rootStyle, keyboardFocusDim, tabNavigation = true, titlebar }: MountHeadlessOptions = {}
 ) {
 	if (!hasTestGpuixRenderer()) {
-		throw new Error('[gpuix-svelte/test] this @gpuix/native build has no TestGpuixRenderer (the Linux prebuild ships without one)');
+		throw new Error('[gpuix-svelte/test] this @gpuix-svelte/native build has no TestGpuixRenderer (the Linux prebuild ships without one)');
 	}
 
 	const instance = new TestGpuixRenderer(width, height);
@@ -207,7 +207,7 @@ export function find(pred: (node: TreeNode, parent: TreeNode | null) => boolean,
 export const find_text = (text: string, opts?: FindOptions) => find((n) => n.type === 'text' && n.text === text, opts);
 export const find_test_id = (id: string, opts?: FindOptions) => find((n) => n.testId === id, opts);
 
-// Upstream's `collectText`, which `@gpuix/native/automation` keeps to itself.
+// Upstream's `collectText`, which `@gpuix-svelte/native/automation` keeps to itself.
 const collect_text = (node: TreeNode): string => (node.text ?? '') + (node.children ?? []).map(collect_text).join('');
 
 /** Its own text and every descendant's in document order, as `Locator.textContent()` reads it, from the tree as it is now. */

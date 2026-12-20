@@ -10,7 +10,7 @@
 
 import type { Snippet } from 'svelte';
 import type { ClassValue } from 'svelte/elements';
-import type { GpuixTheme, HighlightSpec, MotionProps } from '@gpuix/native/host';
+import type { GpuixTheme, HighlightSpec, MotionProps } from '@gpuix-svelte/native/host';
 import type { GpuixEvent, ShadowNode } from './types.ts';
 
 type Handler = ((this: ShadowNode, event: GpuixEvent) => void) | null | undefined;

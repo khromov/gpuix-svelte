@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A Svelte custom renderer that targets GPUI (Zed's GPU-accelerated UI framework) through
-`@gpuix/native`. Svelte components render into a real native desktop window — no DOM, no
+`@gpuix-svelte/native` (patched `@gpuix/native`, built from `patches/upstream.json` + `patches/`).
+Svelte components render into a real native desktop window — no DOM, no
 webview, no browser. Built on Svelte's experimental [custom renderer
 API](https://svelte.dev/docs/svelte/custom-renderers), new in Svelte 5.59. The same package has a
 DOM build for Vite and SvelteKit, and `packages/ui` is a component toolkit for both.
@@ -796,8 +797,8 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   test.ts      headless harness over TestGpuixRenderer ─ `gpuix-svelte/test`
   automation.ts  upstream's App/Locator, launch(), test_app() ─ `gpuix-svelte/automation`
   automation-server.ts  GPUIX_AUTOMATION=1 stdio server ─ imported lazily by render.ts
-  titlebar.ts  render's `titlebar` option: a static bar above the app root (GNOME Wayland draws none)
-  window.ts    window, picker, focus, image, overlay helpers ─ no-op where native lacks the method
+  titlebar.ts  render's `titlebar` option: draggable client-side title bar and 8 resize handles (when `decorations === 'client'` or GNOME Wayland)
+  window.ts    window, window chrome (`close_window`, `start_window_move`, `start_window_resize`, `window_state`), picker, focus, image, overlay helpers ─ no-op where native lacks the method
   search.ts    TextSearch, find_ranges ─ createSubscriber, so no runes in src/
   rtl.ts       RtlText's line breaking (rtl_words, rtl_line, rtl_lines) ─ exported by both builds
   rtl-display.ts  rtl_display, a line in display order for Windows ─ its own Arabic shaping over bidi-js; dom.ts has an identity
@@ -1316,14 +1317,16 @@ user-facing rules; these are the ones that bite most often, and the renderer beh
   by a string whose gap gives it away (`אבגדה ו` renders right with the lone letter on the left),
   since mirrored text is easy to misread as right.
 - `render`'s `titlebar` (`src/titlebar.ts`) is plain renderer nodes, not a component: the root
-  becomes a column, the bar its first child, and the app mounts into a `position: relative` box below
-  it that a given `rootStyle` styles (through a class rule, so the box's defaults merge under it), so
-  a row direction or padding meant for the app never reaches the bar, while a `<Portal>` still
-  covers the whole window. The default `'auto'` means Linux with `WAYLAND_DISPLAY` set and
-  `XDG_CURRENT_DESKTOP` naming GNOME: GPUI asks for server-side decorations, GNOME has none, and the
-  client-side fallback draws nothing (KDE draws its own; X11 gets mutter's frame). Native 0.11 has
-  no window close, move or resize, so close unmounts and calls `process.exit(0)` and the bar can't
-  be dragged.
+  becomes a column, the bar its first child, the app mounts into a `position: relative` box below
+  it that a given `rootStyle` styles (through a class rule, so the box's defaults merge under it),
+  and 8 `position: absolute` edge/corner resize handles sit after the app box (under any `<Portal>`).
+  A row direction or padding meant for the app never reaches the bar, while a `<Portal>` still
+  covers the whole window. The default `'auto'` checks `getWindowState().decorations === 'client'`
+  (falling back to Linux with `WAYLAND_DISPLAY` + GNOME when `getWindowState` is absent). Dragging
+  starts `startWindowMove()` on the first `mousemove` while pressed (so double-click still zooms),
+  resize handles call `startWindowResize(edge)` and hide when tiled or maximized via
+  `update_titlebar_state`, and close calls `closeWindow()` when available (falling back to unmount
+  and `process.exit(0)` headlessly or on older bindings).
 - **`onclick` is the primary button only; a right or middle click is `onauxclick`**, told apart by
   `e.isRightClick`, with `e.x`/`e.y` in window coordinates. GPUI routes macOS's ctrl+click to
   `click`, not `auxClick`, so a surface that wants the platform's secondary click needs both

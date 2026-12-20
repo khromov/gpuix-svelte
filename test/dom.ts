@@ -251,6 +251,27 @@ check(
 	[dom.window_insets.safeArea.top, dom.window_insets.keyboardVisible, dom.window_insets.keyboardTop, dom.window_insets.visibleHeight],
 	[0, false, 768, 768]
 );
+check(
+	'window_state reports server decorations and zero tiling in the DOM',
+	[
+		dom.window_state.decorations,
+		dom.window_state.maximized,
+		dom.window_state.fullscreen,
+		dom.window_state.tiling,
+		typeof dom.window_state.active
+	],
+	['server', false, false, { top: false, right: false, bottom: false, left: false }, 'boolean']
+);
+{
+	let closed = 0;
+	const orig_close = window.close;
+	window.close = () => void closed++;
+	dom.close_window();
+	dom.start_window_move();
+	dom.start_window_resize('topLeft');
+	window.close = orig_close;
+	check('close_window calls window.close and move/resize are safe no-ops in the DOM', closed, 1);
+}
 {
 	const search = new dom.TextSearch();
 	search.query = 'row';
@@ -563,4 +584,4 @@ unmount(rtl as never);
 rtl_host.remove();
 
 rmSync(tmp, { recursive: true, force: true });
-finish('dom', 98);
+finish('dom', 100);

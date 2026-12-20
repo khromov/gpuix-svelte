@@ -4,7 +4,7 @@
  * `GPUIX_AUTOMATION=1`, so neither the app path nor the web bundle carries it.
  */
 
-import type { GpuixRenderer } from '@gpuix/native';
+import type { GpuixRenderer } from '@gpuix-svelte/native';
 import {
 	InProcessBackend,
 	createSseDecoder,
@@ -15,7 +15,7 @@ import {
 	type MethodName,
 	type ParamsOf,
 	type ResultOf
-} from '@gpuix/native/automation';
+} from '@gpuix-svelte/native/automation';
 import { commit, unwrap_text_json } from './renderer.ts';
 
 const INPUTS = new Set<MethodName>([

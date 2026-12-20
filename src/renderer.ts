@@ -4,8 +4,8 @@
  * offscreen constantly and eager creation would leak a Rust node per abandoned render.
  */
 
-import type { EventPayload } from '@gpuix/native';
-import { BUILT_IN_TYPES, UNIVERSAL_PROPS } from '@gpuix/native/host';
+import type { EventPayload } from '@gpuix-svelte/native';
+import { BUILT_IN_TYPES, isUniversalProp } from '@gpuix-svelte/native/host';
 import type {
 	AnchoredProps,
 	CodeProps,
@@ -16,9 +16,9 @@ import type {
 	SvgProps,
 	TextareaProps,
 	VirtualListProps
-} from '@gpuix/native/host';
+} from '@gpuix-svelte/native/host';
 import { createRenderer } from 'svelte/renderer';
-import { observeWindowSize, type WindowSizeHost } from '@gpuix/native/host';
+import { observeWindowSize, type WindowSizeHost } from '@gpuix-svelte/native/host';
 import { build_style, declare_vars, define_css_vars, define_sheet_vars, flush_var_warnings, set_of, used_css_vars } from './style.ts';
 import { media_active, media_changed, type Viewport } from './media.ts';
 import { to_gpui_event, WINDOW_KEY_EVENTS } from './events.ts';
@@ -40,8 +40,11 @@ import type {
 	WindowNative
 } from './types.ts';
 
+/** Built-in GPUI element types (excluding custom hyphenated elements and `canvas`, which native lacks). */
+type BuiltInTag = Exclude<ElementType, 'canvas' | `${string}-${string}`> | 'virtual-list';
+
 /** Anything not listed here degrades to `div`; that includes `canvas`, which native 0.11 lacks and would paint nothing for. */
-const GPUI_TAGS = set_of<Exclude<ElementType, 'canvas'>>()([
+const GPUI_TAGS = set_of<BuiltInTag>()([
 	'div',
 	'text',
 	'img',
@@ -64,7 +67,7 @@ type PropsOf<V, T = NativeProps> = T extends unknown
 	: never;
 
 /** A static attribute reaches the renderer as text (a bare one as `''`), and native ignores a prop whose JSON type is wrong. */
-const BOOLEAN_PROPS = set_of<PropsOf<boolean>>()([
+const BOOLEAN_PROPS = set_of<PropsOf<boolean> | 'aria-expanded' | 'aria-selected'>()([
 	'autoFocus',
 	'aria-expanded',
 	'aria-selected',
@@ -76,7 +79,7 @@ const BOOLEAN_PROPS = set_of<PropsOf<boolean>>()([
 	'occlude',
 	'followTail'
 ]);
-const NUMBER_PROPS = set_of<PropsOf<number>>()([
+const NUMBER_PROPS = set_of<PropsOf<number> | 'aria-level'>()([
 	'tabIndex',
 	'aria-level',
 	'minRows',
@@ -658,7 +661,7 @@ function decode_src(el: ShadowNode, value: unknown) {
 function apply_prop(el: ShadowNode, key: string, value: unknown) {
 	const name = prop_name(key);
 	if (name === 'src' && el.name === 'img' && decode_src(el, value)) return;
-	if (BUILT_IN_TYPES.has(map_tag(el.name)) && !UNIVERSAL_PROPS.has(name)) return;
+	if (BUILT_IN_TYPES.has(map_tag(el.name)) && !isUniversalProp(name)) return;
 	if (el.nativeId === null) return;
 	emit(['setCustomProp', el.nativeId, name, value === null ? null : normalize_prop(name, value)]);
 }

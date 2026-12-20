@@ -46,7 +46,7 @@ export function load_module(args: OnLoadArgs): OnLoadResult {
 
 // The ESM loader finds its `.node` through `createRequire(import.meta.url)`, which
 // `Bun.build` can't trace, so a compiled binary would ship without the addon.
-export const resolve_native_cjs = () => ({ path: createRequire(import.meta.url).resolve('@gpuix/native') });
+export const resolve_native_cjs = () => ({ path: createRequire(import.meta.url).resolve('@gpuix-svelte/native') });
 
 type ExportTarget = string | { [condition: string]: ExportTarget };
 

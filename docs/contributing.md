@@ -8,7 +8,7 @@ and the constraints any change has to respect, are written down in [CLAUDE.md](.
 You need both runtimes: Node 24 or later (`.nvmrc` pins 26, and `demo:glass-ffi` needs 26.1) and
 Bun 1.4 or later, on macOS (arm64), Windows (x64 or arm64) or Linux (x64). Bun installs the
 dependencies (`bun.lock` is the lockfile), and every script body runs on Node through `npm run`,
-the `bun:` twins included. `@gpuix/native` comes prebuilt from npm, and so does Svelte, a dev
+the `bun:` twins included. `@gpuix-svelte/native` comes prebuilt from npm, and so does Svelte, a dev
 dependency here and a peer dependency of the published packages.
 
 ```bash
@@ -47,7 +47,10 @@ npm run typecheck         # tsc, then svelte-check for the GPUI markup and again
 npm test                  # typecheck, then every test suite except automation-live, linux-icon and coverage
 npm run lint              # ESLint; not part of `npm test`, so run it before pushing
 npm run check:svelte      # every component through the Svelte MCP server's autofixer (needs network)
-npm run parity            # @gpuix/native methods nothing here calls; run it after a native bump
+npm run parity            # @gpuix-svelte/native methods nothing here calls; run it after a native bump
+npm run native:prepare    # clone pinned remorses/gpuix + apply patches/ into .native-build/
+npm run native:build      # compile @gpuix-svelte/native for the host platform
+npm run native:install    # build and install @gpuix-svelte/native into node_modules/ locally
 ```
 
 New here? `npm run tutorial` opens a guided walkthrough of the renderer that is itself a
@@ -139,6 +142,35 @@ toolkit component through the installed bin (on Linux it only typechecks), and b
 Vite that imports both. `npm run bun:consume` does the same with Bun and also builds the app's
 standalone binary. `consume:open` and `bun:consume:open` start the app instead of testing it, so
 you can look at its window. CI runs both passes.
+
+## Building and publishing `@gpuix-svelte/native`
+
+`gpuix-svelte` ships its own patched native bindings under `@gpuix-svelte/native` (with platform
+packages `@gpuix-svelte/native-darwin-arm64`, `@gpuix-svelte/native-linux-x64-gnu`,
+`@gpuix-svelte/native-win32-x64-msvc` and `@gpuix-svelte/native-win32-arm64-msvc`). Rather than
+vendoring the upstream Rust codebase, [`patches/upstream.json`](../patches/upstream.json) pins a
+`remorses/gpuix` commit and lists the git patches in [`patches/`](../patches/) applied on top of it
+(currently `gpuix-pr-157.patch`, adding client-side window chrome controls).
+
+[`scripts/native.ts`](../scripts/native.ts) drives both local builds and CI:
+
+```bash
+npm run native:prepare    # clones remorses/gpuix (+ zed submodule), applies patches, rewrites package name
+npm run native:build      # compiles the .node addon + JS wrappers for the host platform
+npm run native:install    # builds and stages @gpuix-svelte/native into node_modules/@gpuix-svelte/
+```
+
+Local Rust compilation requires the toolchain channel pinned in upstream `rust-toolchain.toml`
+(1.97.1). On macOS with Xcode 26+, run `xcodebuild -downloadComponent MetalToolchain` once so
+`gpui_apple` can compile Metal shaders.
+
+[`.github/workflows/native.yml`](../.github/workflows/native.yml) cross-compiles all four desktop
+targets plus the browser WebAssembly build (`wasm32-unknown-unknown` with `wasm-bindgen`), smoke
+tests every binary on Node and Bun, assembles the npm packages, and publishes to npm on pushes to
+`main` (or via `workflow_dispatch` with `publish: true`). Publishing uses npm OIDC trusted
+publishing (matching `release.yml`, with `NPM_TOKEN` as an optional fallback for first-time package
+creation); configure trusted publishing on npmjs.com for `@gpuix-svelte/native` and its four
+platform packages naming `native.yml`.
 
 ## Releasing
 

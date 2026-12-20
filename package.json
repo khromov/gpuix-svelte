@@ -1,7 +1,7 @@
 {
 	"name": "gpuix-svelte",
 	"version": "0.6.0",
-	"description": "Svelte custom renderer for GPUI (Zed's GPU-accelerated UI framework), via @gpuix/native",
+	"description": "Svelte custom renderer for GPUI (Zed's GPU-accelerated UI framework), via @gpuix-svelte/native",
 	"type": "module",
 	"license": "MIT",
 	"author": "Stanislav Khromov",
@@ -215,10 +215,13 @@
 		"bun:test:props": "node bin/gpuix-svelte.js --bun test/props.ts",
 		"bun:test:window": "node bin/gpuix-svelte.js --bun test/window.ts",
 		"bun:test:media": "node bin/gpuix-svelte.js --bun test/media.ts && node bin/gpuix-svelte.js --bun test/media-default.ts",
-		"bun:test:coverage": "node bin/gpuix-svelte.js --bun test/coverage.ts"
+		"bun:test:coverage": "node bin/gpuix-svelte.js --bun test/coverage.ts",
+		"native:prepare": "bun scripts/native.ts prepare",
+		"native:build": "bun scripts/native.ts build",
+		"native:install": "bun scripts/native.ts install-local"
 	},
 	"dependencies": {
-		"@gpuix/native": ">=0.11.0 <0.12.0",
+		"@gpuix-svelte/native": ">=0.11.1 <0.12.0",
 		"acorn": "^8.19.0",
 		"adm-zip": "^0.6.1",
 		"bidi-js": "^1.1.0"

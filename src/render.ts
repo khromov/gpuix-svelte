@@ -6,8 +6,8 @@
  * Bun's browser build stubs, so it bundles for the browser as-is.
  */
 
-import { GpuixRenderer, type EventPayload, type WindowOptions } from '@gpuix/native';
-import type { DebugFrameOverlayMode } from '@gpuix/native/host';
+import { GpuixRenderer, type EventPayload, type WindowOptions } from '@gpuix-svelte/native';
+import type { DebugFrameOverlayMode } from '@gpuix-svelte/native/host';
 import { mount, unmount, flushSync } from 'svelte';
 import renderer, {
 	set_native,
@@ -21,13 +21,13 @@ import renderer, {
 	on_window_key,
 	on_selection_change
 } from './renderer.ts';
-import { set_debug_overlay } from './window.ts';
-import { create_window_root, wants_titlebar } from './titlebar.ts';
+import { read_window_state_raw, set_debug_overlay, watch_window_state } from './window.ts';
+import { create_window_root, update_titlebar_state, wants_titlebar } from './titlebar.ts';
 import { wait_for_previous_instance } from './previous-instance.ts';
 import { voiceover_running } from './screen-reader.ts';
 import { linux_icon } from './linux-icon.ts';
 import type { EmbeddedAppInfo } from './app-bundle.ts';
-import type { AnyComponent, AppOptions, RenderOptions, ShadowNode } from './types.ts';
+import type { AnyComponent, AppOptions, RenderOptions, ShadowNode, WindowNative } from './types.ts';
 
 /** ~125fps, above the 60 and 120 Hz most displays run at; `setImmediate` instead burns most of a core at idle. */
 const FRAME_MS = 8;
@@ -63,6 +63,7 @@ interface Host {
 	component: Record<string, unknown> | null;
 	loop: { stop(): void } | null;
 	keys: Array<() => void>;
+	stop_titlebar?: (() => void) | null;
 	overlay?: DebugFrameOverlayMode;
 	focus_dim?: boolean;
 }
@@ -122,7 +123,8 @@ function start_automation(native: GpuixRenderer) {
 
 export function start_frame_loop(
 	native: Pick<GpuixRenderer, 'requiresTick' | 'tick'> & Partial<Pick<GpuixRenderer, 'setFrameWakeCallback'>>,
-	idle_ms = IDLE_FRAME_MS
+	idle_ms = IDLE_FRAME_MS,
+	on_close?: () => void
 ): { stop(): void } {
 	if (!native.requiresTick()) {
 		// Only the wasm build, which drives its own frames off the canvas: with no loop
@@ -210,7 +212,11 @@ export function start_frame_loop(
 		}
 		if (open === false) {
 			stop();
-			process.exit(0);
+			try {
+				on_close?.();
+			} finally {
+				process.exit(0);
+			}
 			return;
 		}
 		for (const resolve of frame_waiters.splice(0)) resolve();
@@ -289,10 +295,28 @@ function built_app(): EmbeddedAppInfo | null {
 	}
 }
 
-/** Native 0.11 cannot close a window, so the title bar's close button ends the app the way closing its only window would. */
-function close(slot: Host) {
+function unmount_host(slot: Host) {
+	slot.stop_titlebar?.();
+	slot.stop_titlebar = null;
+	if (!slot.component) return;
+	const component = slot.component;
+	slot.component = null;
 	try {
-		if (slot.component) unmount(slot.component);
+		unmount(component);
+	} catch {
+		// Ignore teardown errors when the window is already closing or hot-reloading.
+	}
+}
+
+/** Closes through GPUI's `remove_window` when available; falls back to unmounting and exiting on headless/older bindings. */
+function close(slot: Host) {
+	const native = slot.native as WindowNative | null;
+	if (native?.closeWindow) {
+		native.closeWindow();
+		return;
+	}
+	try {
+		unmount_host(slot);
 	} finally {
 		globalThis.process?.exit?.(0);
 	}
@@ -378,8 +402,14 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 	if (onKeyUp) slot.keys.push(on_window_key('keyup', onKeyUp));
 	if (onSelectionChange) slot.keys.push(on_selection_change(onSelectionChange));
 
-	const bar = wants_titlebar(titlebar, env) ? { title: window_options.title ?? '', on_close: () => close(slot) } : null;
+	slot.stop_titlebar?.();
+	slot.stop_titlebar = null;
+	const initial_state = read_window_state_raw();
+	const bar = wants_titlebar(titlebar, env, undefined, initial_state) ? { title: window_options.title ?? '', on_close: () => close(slot) } : null;
 	const { root, target } = create_window_root(rootStyle, focus_dim_on_render(keyboardFocusDim, slot.focus_dim, created), bar);
+	if (bar && initial_state) {
+		slot.stop_titlebar = watch_window_state(update_titlebar_state);
+	}
 	slot.focus_dim = keyboardFocusDim ?? false;
 	// Queued after `setRoot`, so the tree is never rootless mid-batch — on
 	// Windows/Linux the UI thread paints without waiting for us.
@@ -395,7 +425,7 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 	flushSync();
 	commit();
 
-	if (!slot.loop) slot.loop = start_frame_loop(slot.native);
+	if (!slot.loop) slot.loop = start_frame_loop(slot.native, IDLE_FRAME_MS, () => unmount_host(slot));
 
 	// A window can't be inspected from a terminal but a PNG can, and Preview.app
 	// reloads on write, so this doubles as a live view.

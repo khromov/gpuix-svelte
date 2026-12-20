@@ -1,9 +1,10 @@
 /**
- * GNOME's Wayland compositor draws no title bar for a window that asks it to, and native has
- * no window move or resize to build a full one with, so `render`'s `titlebar` option draws
- * this static bar instead: the title, minimise, maximise and close.
+ * Client-side title bar and resize edges for compositors that do not draw server-side
+ * decorations (such as GNOME/mutter on Wayland): draggable title, minimise, maximise, close,
+ * and 8 edge/corner resize handles that respect compositor tiling and maximized state.
  */
 
+import type { WindowResizeEdge, WindowState } from '@gpuix-svelte/native/host';
 import renderer, { create_root, define_styles, get_native } from './renderer.ts';
 import type { GpuiStyle, GpuixEvent, ShadowNode, WindowNative } from './types.ts';
 
@@ -13,6 +14,7 @@ const CONTENT_CLASS = 'gpuix-titlebar-content';
 const BAR =
 	'display: flex; flex-direction: row; align-items: center; gap: 2px; flex-shrink: 0; height: 34px; padding-left: 14px; padding-right: 4px; ' +
 	'background-color: var(--titlebar-bg, #0a0a0a); color: var(--titlebar-fg, #ededed); user-select: none';
+const TITLE_WRAP = 'display: flex; align-items: center; flex-grow: 1; min-width: 0; height: 100%';
 const TITLE = 'flex-grow: 1; min-width: 0; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden';
 const BUTTON = 'display: flex; align-items: center; justify-content: center; width: 34px; height: 26px; border-radius: 6px; cursor: pointer';
 const ICON = 'width: 14px; height: 14px; color: var(--titlebar-fg, #ededed)';
@@ -21,12 +23,71 @@ const MINIMIZE = '<svg viewBox="0 0 16 16"><rect x="3" y="7.4" width="10" height
 const MAXIMIZE = '<svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" fill="none" stroke="black" stroke-width="1.3"/></svg>';
 const CLOSE = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="black" stroke-width="1.4"/></svg>';
 
+const EDGE = 4;
+const CORNER = 8;
+
+interface ResizeHandleSpec {
+	edge: WindowResizeEdge;
+	style: string;
+	hidden: (state: WindowState) => boolean;
+}
+
+const RESIZE_HANDLES: readonly ResizeHandleSpec[] = [
+	{
+		edge: 'top',
+		style: `position: absolute; top: 0; left: ${CORNER}px; right: ${CORNER}px; height: ${EDGE}px; cursor: ns-resize`,
+		hidden: (s) => s.maximized || s.tiling.top
+	},
+	{
+		edge: 'bottom',
+		style: `position: absolute; bottom: 0; left: ${CORNER}px; right: ${CORNER}px; height: ${EDGE}px; cursor: ns-resize`,
+		hidden: (s) => s.maximized || s.tiling.bottom
+	},
+	{
+		edge: 'left',
+		style: `position: absolute; top: ${CORNER}px; bottom: ${CORNER}px; left: 0; width: ${EDGE}px; cursor: ew-resize`,
+		hidden: (s) => s.maximized || s.tiling.left
+	},
+	{
+		edge: 'right',
+		style: `position: absolute; top: ${CORNER}px; bottom: ${CORNER}px; right: 0; width: ${EDGE}px; cursor: ew-resize`,
+		hidden: (s) => s.maximized || s.tiling.right
+	},
+	{
+		edge: 'topLeft',
+		style: `position: absolute; top: 0; left: 0; width: ${CORNER}px; height: ${CORNER}px; cursor: nwse-resize`,
+		hidden: (s) => s.maximized || s.tiling.top || s.tiling.left
+	},
+	{
+		edge: 'topRight',
+		style: `position: absolute; top: 0; right: 0; width: ${CORNER}px; height: ${CORNER}px; cursor: nesw-resize`,
+		hidden: (s) => s.maximized || s.tiling.top || s.tiling.right
+	},
+	{
+		edge: 'bottomRight',
+		style: `position: absolute; bottom: 0; right: 0; width: ${CORNER}px; height: ${CORNER}px; cursor: nwse-resize`,
+		hidden: (s) => s.maximized || s.tiling.bottom || s.tiling.right
+	},
+	{
+		edge: 'bottomLeft',
+		style: `position: absolute; bottom: 0; left: 0; width: ${CORNER}px; height: ${CORNER}px; cursor: nesw-resize`,
+		hidden: (s) => s.maximized || s.tiling.bottom || s.tiling.left
+	}
+];
+
 export interface TitlebarSpec {
 	title: string;
 	on_close(): void;
 }
 
-let title_text: ShadowNode | null = null;
+interface TitlebarRefs {
+	title_text: ShadowNode;
+	minimize_button: ShadowNode;
+	maximize_button: ShadowNode;
+	handles: Array<{ spec: ResizeHandleSpec; node: ShadowNode }>;
+}
+
+let active_bar: TitlebarRefs | null = null;
 
 const native = () => get_native() as WindowNative | null;
 
@@ -37,18 +98,38 @@ function element(name: string, style: string, parent: ShadowNode): ShadowNode {
 	return n;
 }
 
-function button(bar: ShadowNode, label: string, icon: string, hover: string, action: () => void) {
+function button(bar: ShadowNode, label: string, icon: string, hover: string, action: () => void): ShadowNode {
 	const b = element('div', BUTTON, bar);
 	renderer.setAttribute(b, 'role', 'button');
 	renderer.setAttribute(b, 'aria-label', label);
 	renderer.setAttribute(b, 'hover', `background-color: ${hover}`);
 	renderer.addEventListener(b, 'click', action);
 	renderer.setAttribute(element('svg', ICON, b), 'source', icon);
+	return b;
+}
+
+function is_inside(node: ShadowNode | null, stop: ShadowNode, set: Set<ShadowNode>): boolean {
+	for (let cur: ShadowNode | null = node; cur && cur !== stop; cur = cur.parent) {
+		if (set.has(cur)) return true;
+	}
+	return false;
 }
 
 /** Keeps the bar in step with `set_window_title`. */
 export function set_titlebar_title(title: string) {
-	if (title_text) renderer.setText(title_text, title);
+	if (active_bar) renderer.setText(active_bar.title_text, title);
+}
+
+/** Updates resize handles and platform-supported control buttons from a `getWindowState()` snapshot. */
+export function update_titlebar_state(state: WindowState) {
+	if (!active_bar) return;
+	for (const { spec, node } of active_bar.handles) {
+		renderer.setAttribute(node, 'style', spec.hidden(state) ? `${spec.style}; display: none` : spec.style);
+	}
+	if (state.decorations === 'client') {
+		renderer.setAttribute(active_bar.minimize_button, 'style', state.controls.minimize ? BUTTON : `${BUTTON}; display: none`);
+		renderer.setAttribute(active_bar.maximize_button, 'style', state.controls.maximize ? BUTTON : `${BUTTON}; display: none`);
+	}
 }
 
 /** The window's root, and the node the app mounts into: the root itself, or the box under the bar. */
@@ -58,7 +139,7 @@ export function create_window_root(
 	titlebar: TitlebarSpec | null
 ): { root: ShadowNode; target: ShadowNode } {
 	if (!titlebar) {
-		title_text = null;
+		active_bar = null;
 		const root = create_root(root_style, keyboard_focus_dim);
 		return { root, target: root };
 	}
@@ -66,31 +147,69 @@ export function create_window_root(
 	const root = create_root(COLUMN, keyboard_focus_dim);
 	const bar = element('div', BAR, root);
 	renderer.setAttribute(bar, 'hitbox', 'self');
-	renderer.addEventListener(bar, 'click', (e: GpuixEvent) => {
-		if (e.clickCount === 2) native()?.zoomWindow?.();
+
+	// Separate drag surface beside the buttons so GPUI's mousedown+mousemove pointer capture
+	// never swallows clicks on the minimise, maximise or close buttons.
+	const drag = element('div', TITLE_WRAP, bar);
+	renderer.setAttribute(drag, 'hitbox', 'self');
+	const title_text = renderer.createText(titlebar.title);
+	renderer.insert(element('text', TITLE, drag), title_text, null);
+
+	const minimize_button = button(bar, 'Minimize window', MINIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.minimizeWindow?.());
+	const maximize_button = button(bar, 'Maximize window', MAXIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.zoomWindow?.());
+	const close_button = button(bar, 'Close window', CLOSE, 'var(--titlebar-close, #ff6166)', titlebar.on_close);
+	const controls = new Set<ShadowNode>([minimize_button, maximize_button, close_button]);
+
+	// Start an OS-driven move on the first pointer move while the primary button is held,
+	// rather than on mousedown, so double-clicking the bar still maximises it.
+	let pressing = false;
+	renderer.addEventListener(drag, 'mousedown', (e: GpuixEvent) => {
+		if (e.button === undefined || e.button === 0) pressing = true;
 	});
-
-	title_text = renderer.createText(titlebar.title);
-	renderer.insert(element('text', TITLE, bar), title_text, null);
-
-	button(bar, 'Minimize window', MINIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.minimizeWindow?.());
-	button(bar, 'Maximize window', MAXIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.zoomWindow?.());
-	button(bar, 'Close window', CLOSE, 'var(--titlebar-close, #ff6166)', titlebar.on_close);
+	renderer.addEventListener(drag, 'mousemove', () => {
+		if (!pressing) return;
+		pressing = false;
+		native()?.startWindowMove?.();
+	});
+	renderer.addEventListener(drag, 'mouseup', (e: GpuixEvent) => {
+		if (pressing && (e.button === undefined || e.button === 0) && e.clickCount === 2) {
+			native()?.zoomWindow?.();
+		}
+		pressing = false;
+	});
+	renderer.addEventListener(bar, 'click', (e: GpuixEvent) => {
+		if (e.clickCount === 2 && !is_inside(e.target, bar, controls)) native()?.zoomWindow?.();
+	});
 
 	// `rootStyle` styles the box the app mounts into, so its padding or row direction never reaches the bar.
 	define_styles(CONTENT_CLASS, [{ classes: [CONTENT_CLASS], tag: null, pseudo: null, style: { ...CONTENT, ...root_style } }]);
 	const target = renderer.createElement('div');
 	renderer.setAttribute(target, 'class', CONTENT_CLASS);
 	renderer.insert(root, target, null);
+
+	const handles = RESIZE_HANDLES.map((spec) => {
+		const node = element('div', spec.style, root);
+		renderer.addEventListener(node, 'mousedown', (e: GpuixEvent) => {
+			if (e.button === undefined || e.button === 0) native()?.startWindowResize?.(spec.edge);
+		});
+		return { spec, node };
+	});
+
+	active_bar = { title_text, minimize_button, maximize_button, handles };
 	return { root, target };
 }
 
-/** `'auto'`, the default, draws the bar only where nothing else would: GNOME, which GPUI reaches over Wayland. */
+/**
+ * `'auto'`, the default, draws the bar when the compositor asks for client-side decorations
+ * (`state.decorations === 'client'`), falling back to GNOME under Wayland when `state` is unavailable.
+ */
 export function wants_titlebar(
 	option: boolean | 'auto' | undefined,
 	env: (name: string) => string | undefined,
-	platform = globalThis.process?.platform
+	platform = globalThis.process?.platform,
+	state?: Pick<WindowState, 'decorations'> | null
 ): boolean {
 	if (option !== undefined && option !== 'auto') return option;
+	if (state) return state.decorations === 'client';
 	return platform === 'linux' && !!env('WAYLAND_DISPLAY') && /gnome/i.test(env('XDG_CURRENT_DESKTOP') ?? '');
 }

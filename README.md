@@ -4,7 +4,7 @@
 
 Write desktop apps in Svelte and render them into a native, GPU-accelerated window.
 gpuix-svelte is a Svelte custom renderer for [GPUI](https://www.gpui.rs/), the UI framework behind
-the Zed editor. It talks to GPUI through [`@gpuix/native`](https://www.npmjs.com/package/@gpuix/native).
+the Zed editor. It talks to GPUI through [`@gpuix-svelte/native`](https://www.npmjs.com/package/@gpuix-svelte/native) (patched [`@gpuix/native`](https://github.com/remorses/gpuix)).
 
 ![Four gpuix-svelte demos running as native macOS windows](https://raw.githubusercontent.com/khromov/gpuix-svelte/main/.github/resources/demos.png)
 

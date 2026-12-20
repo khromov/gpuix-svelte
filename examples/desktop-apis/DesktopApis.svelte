@@ -4,6 +4,9 @@
 		minimize_window,
 		zoom_window,
 		toggle_fullscreen,
+		close_window,
+		start_window_move,
+		window_state,
 		prompt_for_paths,
 		on_selection_change,
 		scroll_into_view,
@@ -106,21 +109,33 @@
 	let landings = $state(0);
 	let hidden = $state(false);
 	let notes = $state('Enter makes a new line here:\n');
+	let dragging = false;
 </script>
 
 <div class="page">
 	<Scroller gap={16} pad="20px 24px">
 		<text class="title" role="heading" aria-level="1">Desktop APIs</text>
-		<text class="faint">What @gpuix/native 0.8–0.10 added, through gpuix-svelte's helpers.</text>
+		<text class="faint">Desktop helpers over @gpuix-svelte/native.</text>
 
 		<div class="grid">
 			<div class="card">
 				<text class="heading" role="heading" aria-level="2">Window</text>
-				<text class="faint">minimize_window(), zoom_window(), toggle_fullscreen()</text>
+				<text class="faint">
+					decorations: {window_state.decorations} · maximized: {window_state.maximized ? 'yes' : 'no'} · active: {window_state.active ? 'yes' : 'no'}
+				</text>
 				<div class="row">
 					<div class="btn" role="button" aria-label="Minimize window" onclick={minimize_window}><text>Minimize</text></div>
 					<div class="btn" role="button" aria-label="Zoom window" onclick={zoom_window}><text>Zoom</text></div>
 					<div class="btn" role="button" aria-label="Toggle fullscreen" onclick={toggle_fullscreen}><text>Fullscreen</text></div>
+					<div
+						class="btn"
+						role="button"
+						aria-label="Drag to move window"
+						onmousedown={(e) => { if (e.button === 0) dragging = true; }}
+						onmousemove={() => { if (dragging) { dragging = false; start_window_move(); } }}
+						onmouseup={() => { dragging = false; }}
+					><text>Drag move</text></div>
+					<div class="btn" role="button" aria-label="Close window" onclick={close_window}><text>Close</text></div>
 				</div>
 			</div>
 

@@ -1,7 +1,7 @@
 /**
  * Bundle tic-tac-toe for the browser and serve it.
  *
- * `@gpuix/native` resolves to its `browser` entry under `target: 'browser'`, and
+ * `@gpuix-svelte/native` resolves to its `browser` entry under `target: 'browser'`, and
  * that entry imports the wasm with `with { type: 'file' }`, so Bun copies it next
  * to the bundle and rewrites the URL — nothing here has to know where it lives.
  * Same reason this needs Bun: no other bundler reads that import attribute.
@@ -71,7 +71,7 @@ if (components === 0) {
 }
 
 if (!result.outputs.some((output) => output.path.endsWith('.wasm'))) {
-	console.error('[web] no .wasm in the bundle — @gpuix/native did not resolve to its browser entry');
+	console.error('[web] no .wasm in the bundle — @gpuix-svelte/native did not resolve to its browser entry');
 	process.exit(1);
 }
 

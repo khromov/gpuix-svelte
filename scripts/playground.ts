@@ -17,7 +17,7 @@ import { dom_plugins } from './vite-dom.ts';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const source_dir = join(root, 'playground');
 const entries_dir = join(root, 'dist/playground-entries');
-const native_dir = dirname(fileURLToPath(import.meta.resolve('@gpuix/native')));
+const native_dir = dirname(fileURLToPath(import.meta.resolve('@gpuix-svelte/native')));
 
 const NATIVE = '\0gpuix-native-wasm';
 
@@ -31,7 +31,7 @@ const NODE_STUBS: Record<string, string> = {
 };
 const STUB = '\0gpuix-node-stub:';
 
-// @gpuix/native's own browser entry imports the wasm `with { type: 'file' }`, which only Bun's bundler reads.
+// @gpuix-svelte/native's own browser entry imports the wasm `with { type: 'file' }`, which only Bun's bundler reads.
 const native_entry = `import init, { GpuixRenderer } from ${JSON.stringify(normalizePath(join(native_dir, 'wasm/gpuix-web.js')))};
 import wasm_url from ${JSON.stringify(`${normalizePath(join(native_dir, 'wasm/gpuix-web_bg.wasm'))}?url`)};
 await init({ module_or_path: wasm_url });
@@ -44,7 +44,7 @@ const gpui_plugin: Plugin = {
 	name: 'gpuix-svelte-gpui',
 	enforce: 'pre',
 	resolveId(id) {
-		if (id === '@gpuix/native') return NATIVE;
+		if (id === '@gpuix-svelte/native') return NATIVE;
 		if (id in NODE_STUBS) return STUB + id;
 		if (id === 'gpuix-svelte') return join(root, 'src/web.ts');
 		if (id === 'gpuix-svelte/renderer') return join(root, 'src/renderer.ts');

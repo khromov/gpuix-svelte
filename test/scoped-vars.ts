@@ -7,7 +7,7 @@
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { build_style, commit, parse_css_text, renderer, set_css_vars, type AnyComponent, type GpuiStyle, type Mutation, type ShadowNode, type StyleRule } from 'gpuix-svelte';
 import { define_styles } from 'gpuix-svelte/renderer';
 import { flushSync } from 'svelte';

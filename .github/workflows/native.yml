@@ -1,0 +1,322 @@
+name: native
+
+# Cross-compiles `@gpuix-svelte/native` (all 4 desktop targets + browser wasm) from the pinned
+# `remorses/gpuix` commit and `patches/` using `scripts/native.ts`, verifies the bindings, and
+# publishes to npm on pushes to main (when the version in `patches/upstream.json` is not yet on
+# npm) or via manual workflow_dispatch with `publish: true`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - patches/**
+      - scripts/native.ts
+      - .github/workflows/native.yml
+  pull_request:
+    paths:
+      - patches/**
+      - scripts/native.ts
+      - .github/workflows/native.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish @gpuix-svelte/native and its platform packages to npm
+        type: boolean
+        default: false
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "10.13"
+
+jobs:
+  build:
+    name: build - ${{ matrix.settings.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - host: macos-15
+            target: aarch64-apple-darwin
+            nodeFile: gpuix-native.darwin-arm64.node
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            nodeFile: gpuix-native.linux-x64-gnu.node
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+            nodeFile: gpuix-native.win32-x64-msvc.node
+          - host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            nodeFile: gpuix-native.win32-arm64-msvc.node
+    runs-on: ${{ matrix.settings.host }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: ${{ runner.os == 'Windows' }}
+
+      - name: Prepare patched upstream checkout
+        run: bun scripts/native.ts prepare
+
+      # Channel matches upstream `rust-toolchain.toml` for the pinned GPUI revision.
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: .native-build/gpuix/rust-toolchain.toml
+          target: ${{ matrix.settings.target }}
+          cache: false
+          rustflags: ""
+
+      - name: Install Metal toolchain
+        if: contains(matrix.settings.target, 'apple-darwin')
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Configure Windows ARM64 Clang
+        if: matrix.settings.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          $llvm = Join-Path $vs 'VC\Tools\Llvm\ARM64\bin'
+          if (!(Test-Path "$llvm\clang.exe")) { throw 'Visual Studio ARM64 Clang is missing' }
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$llvm\clang.exe" --version
+          cmake --version
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .native-build/gpuix/packages/native/target/
+          key: native-${{ matrix.settings.target }}-cargo-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
+          restore-keys: |
+            native-${{ matrix.settings.target }}-cargo-
+
+      - name: Install Linux build dependencies
+        if: contains(matrix.settings.target, 'linux')
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            gcc g++ clang \
+            libfontconfig-dev \
+            libwayland-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libssl-dev \
+            libzstd-dev \
+            libvulkan1 \
+            vulkan-validationlayers
+
+      - name: Build native binding
+        run: bun scripts/native.ts build --skip-prepare --target ${{ matrix.settings.target }}
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-${{ matrix.settings.target }}
+          path: .native-build/gpuix/packages/native/${{ matrix.settings.nodeFile }}
+          if-no-files-found: error
+
+      - name: Upload generated JS loaders and types
+        if: matrix.settings.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-generated
+          path: |
+            .native-build/gpuix/packages/native/index.js
+            .native-build/gpuix/packages/native/index.cjs
+            .native-build/gpuix/packages/native/index.d.ts
+          if-no-files-found: error
+
+  build-wasm:
+    name: build - wasm32-unknown-unknown
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Prepare patched upstream checkout
+        run: bun scripts/native.ts prepare
+
+      - name: Install nightly Rust for wasm
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly
+          target: wasm32-unknown-unknown
+          components: rust-src
+          cache: false
+          rustflags: ""
+
+      - name: Cache Cargo (wasm)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .native-build/gpuix/packages/native/target/wasm32-unknown-unknown/
+          key: native-wasm-cargo-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
+          restore-keys: |
+            native-wasm-cargo-
+
+      - name: Install wasm-bindgen CLI
+        run: |
+          VERSION=$(node -p "require('./patches/upstream.json').wasmBindgenVersion")
+          cargo install wasm-bindgen-cli --version "$VERSION" --locked
+
+      - name: Build browser wasm
+        run: bun scripts/native.ts build-wasm --skip-prepare
+
+      - name: Upload wasm artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-wasm
+          path: .native-build/gpuix/packages/native/wasm/
+          if-no-files-found: error
+
+  verify:
+    name: verify - ${{ matrix.settings.target }}
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - host: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+            hasTestRenderer: true
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+            hasTestRenderer: false
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            hasTestRenderer: true
+          - host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            hasTestRenderer: true
+    runs-on: ${{ matrix.settings.host }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          architecture: ${{ matrix.settings.arch }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: ${{ runner.os == 'Windows' }}
+
+      - name: Install Linux runtime libs
+        if: contains(matrix.settings.target, 'linux')
+        run: sudo apt-get update && sudo apt-get install -y libxcb1 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+
+      - name: Prepare patched upstream checkout
+        run: bun scripts/native.ts prepare
+
+      - name: Download binary and generated loaders
+        uses: actions/download-artifact@v4
+        with:
+          name: bindings-${{ matrix.settings.target }}
+          path: .native-build/gpuix/packages/native/
+
+      - name: Download generated JS loaders
+        uses: actions/download-artifact@v4
+        with:
+          name: native-generated
+          path: .native-build/gpuix/packages/native/
+
+      - name: Build native JS
+        working-directory: .native-build/gpuix
+        run: bun install && bun run --cwd packages/native build:js
+
+      - name: Smoke test window chrome methods (Node and Bun)
+        working-directory: .native-build/gpuix/packages/native
+        env:
+          HAS_TEST_RENDERER: ${{ matrix.settings.hasTestRenderer }}
+        run: |
+          node -e "
+            const n = require('./index.cjs');
+            const r = new n.GpuixRenderer();
+            for (const m of ['closeWindow', 'startWindowMove', 'startWindowResize', 'getWindowState']) {
+              if (typeof r[m] !== 'function') throw new Error('missing ' + m);
+            }
+            try { r.startWindowResize('center'); throw new Error('expected throw'); } catch (e) {
+              if (!/Unknown window resize edge: center/.test(e.message)) throw e;
+            }
+            if (process.env.HAS_TEST_RENDERER === 'true') {
+              const t = new n.TestGpuixRenderer(320, 200);
+              t.applyBatch(JSON.stringify([['createElement', 1, 'text'], ['setText', 1, 'ok'], ['setRoot', 1]]));
+              t.flush();
+              if (t.getAllText()[0] !== 'ok') throw new Error('TestGpuixRenderer failed');
+            }
+            console.log('Node binding ok');
+          "
+          bun -e "
+            const n = await import('./index.js');
+            const r = new n.GpuixRenderer();
+            for (const m of ['closeWindow', 'startWindowMove', 'startWindowResize', 'getWindowState']) {
+              if (typeof r[m] !== 'function') throw new Error('missing ' + m);
+            }
+            console.log('Bun binding ok');
+          "
+
+  package-and-publish:
+    name: package & publish
+    needs: [build, build-wasm, verify]
+    runs-on: ubuntu-latest
+    # OIDC trusted publishing for @gpuix-svelte/native and its 4 platform packages (matching release.yml).
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Download all native binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bindings-*
+          path: .native-artifacts/bindings
+
+      - name: Download generated JS loaders
+        uses: actions/download-artifact@v4
+        with:
+          name: native-generated
+          path: .native-artifacts/generated
+
+      - name: Download wasm artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: native-wasm
+          path: .native-artifacts/wasm
+
+      - name: Assemble publishable npm packages
+        run: |
+          bun scripts/native.ts package \
+            --artifacts .native-artifacts/bindings \
+            --generated-dir .native-artifacts/generated \
+            --wasm-dir .native-artifacts/wasm
+
+      - name: Dry-run publish check
+        run: bun scripts/native.ts publish --dry-run
+
+      - name: Publish @gpuix-svelte/native to npm
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        env:
+          # Optional fallback if trusted publishing is not yet configured for a new package on npmjs.com.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun scripts/native.ts publish

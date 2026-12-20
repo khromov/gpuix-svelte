@@ -4,7 +4,7 @@
  * the same theme: what a node leaves behind when it stops being native.
  */
 
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { flushSync } from 'svelte';
 import { renderer, set_native, create_root, is_dirty, dispatch, type ShadowNode } from 'gpuix-svelte';
 import { mount_headless, settle, all_text, check, finish } from 'gpuix-svelte/test';

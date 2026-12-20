@@ -233,18 +233,64 @@ cannot answer (`prefers-color-scheme`, `hover`, a `vw` length) never matches, as
 `media_query` with no answerable alternative is warned about, once per query.
 [Styling](styling.md#media-queries) has the details.
 
-## Title bar on GNOME
+## Client-side title bar and window chrome
 
-On GNOME under Wayland a gpuix window has no title bar: GNOME leaves drawing it to the app, and
-GPUI draws none. So `render()` draws a simple one above your app there, with the window title (it
-follows `set_window_title`) and minimise, maximise and close buttons, and leaves every other
-platform alone. That is its `titlebar` option's default, `'auto'`: `titlebar: false` turns the bar
-off and `titlebar: true` draws it everywhere. Your app then mounts in the box below the bar, and
-`rootStyle` styles that box, so a `<Portal>` still covers the whole window. The bar can't be dragged
-to move the window, since `@gpuix/native` has no window move yet; Super+drag still moves it. A
-double-click maximises, and close unmounts the app and ends the process. Its colours are
-`--titlebar-bg`, `--titlebar-fg`, `--titlebar-hover` and `--titlebar-close`, declared in a `:root`
-rule. Running the app under X11 instead (`WAYLAND_DISPLAY` unset) gets GNOME's own title bar.
+Some compositors — notably GNOME/mutter on Wayland, which does not advertise `xdg-decoration` —
+leave drawing the title bar to the app, and GPUI draws none. So `render()` draws a client-side
+title bar above your app whenever the compositor asks for client-side decorations
+(`window_state.decorations === 'client'`, falling back to a GNOME-on-Wayland check if unavailable),
+and leaves every other platform alone. That is its `titlebar` option's default, `'auto'`:
+`titlebar: false` turns the bar off (for apps that draw their own title bar) and `titlebar: true`
+draws it everywhere. Your app then mounts in the box below the bar, and `rootStyle` styles that
+box, so a `<Portal>` still covers the whole window.
+
+The built-in bar shows the window title (following `set_window_title`), supports dragging to move
+the window (`start_window_move`), double-clicking to maximise (`zoom_window`), edge and corner
+resize handles (`start_window_resize`) that automatically hide when maximised or tiled on that
+edge, and minimise, maximise and close buttons (`close_window`). Its colours are `--titlebar-bg`,
+`--titlebar-fg`, `--titlebar-hover` and `--titlebar-close`, declared in a `:root` rule.
+
+If you prefer to draw your own title bar, pass `titlebar: false` to `render()` and use
+`window_state`, `start_window_move()`, `start_window_resize(edge)` and `close_window()`. Start the
+window move on the first pointer move while the button is held (not on `mousedown`) so a
+double-click still clicks:
+
+```svelte
+<script lang="ts">
+  import {
+    window_state,
+    start_window_move,
+    start_window_resize,
+    minimize_window,
+    zoom_window,
+    close_window
+  } from 'gpuix-svelte';
+
+  let pressing = false;
+</script>
+
+{#if window_state.decorations === 'client'}
+  <div
+    class="titlebar"
+    onmousedown={(e) => { if (e.button === 0) pressing = true; }}
+    onmousemove={() => { if (pressing) { pressing = false; start_window_move(); } }}
+    onmouseup={() => { pressing = false; }}
+    onclick={(e) => { if (e.clickCount === 2) zoom_window(); }}
+  >
+    <span>My App</span>
+    {#if window_state.controls.minimize}
+      <button onclick={minimize_window}>_</button>
+    {/if}
+    {#if window_state.controls.maximize}
+      <button onclick={zoom_window}>[]</button>
+    {/if}
+    <button onclick={close_window}>X</button>
+  </div>
+  {#if !window_state.maximized && !window_state.tiling.right}
+    <div class="resize-right" onmousedown={() => start_window_resize('right')}></div>
+  {/if}
+{/if}
+```
 
 ## Window and desktop helpers
 
@@ -255,10 +301,22 @@ DOM build each one becomes its DOM counterpart or a no-op; [Rendering Svelte com
 gpuix-svelte and normal DOM](dom.md#what-the-helpers-do-in-the-dom) lists them. The
 repository's [desktop-apis example](../examples/desktop-apis) puts most of them to work in one
 component (in a clone, `npm run demo:desktop`), and [native-0.11](../examples/native-0.11) shows
-what `@gpuix/native` 0.11 added (`npm run demo:native-0.11`).
+what `@gpuix-svelte/native` 0.11 added (`npm run demo:native-0.11`).
 
-- `set_window_title(title)`, `activate_window()`, `minimize_window()`, `zoom_window()` and
-  `toggle_fullscreen()`.
+- `set_window_title(title)`, `activate_window()`, `minimize_window()`, `zoom_window()`,
+  `toggle_fullscreen()` and `close_window()`. `close_window()` follows the same path as the OS
+  close button: the last window unmounts the root and exits.
+- `start_window_move()` and `start_window_resize(edge)` start an OS-driven move or resize from the
+  current pointer press. `edge` is a `WindowResizeEdge`: `'top'`, `'topRight'`, `'right'`,
+  `'bottomRight'`, `'bottom'`, `'bottomLeft'`, `'left'` or `'topLeft'`.
+- `window_state` is a reactive snapshot of the window's chrome state (polled like `window_size`
+  while a template, `$derived` or `$effect` reads it, and one fresh read outside an effect):
+  - `decorations`: `'server'` when the OS draws the frame, `'client'` when the app must.
+  - `tiling`: `{ top, right, bottom, left }` — which edges are currently tiled by the compositor.
+  - `controls`: `{ minimize, maximize, fullscreen, windowMenu }` — which controls the platform supports.
+  - `maximized`, `fullscreen`, `active`: booleans for current window state.
+  - Types `WindowState`, `WindowControlsState`, `WindowTiling` and `WindowResizeEdge` are exported
+    from `gpuix-svelte`.
 - `prompt_for_paths({ files, directories, multiple, prompt })` opens the system picker and
   resolves to absolute paths, or to `null` on cancel and headlessly. It rejects in a browser, and
   on Linux when no XDG desktop portal is reachable. It has no file-type filter. See
@@ -314,7 +372,7 @@ picker, the app stays usable, and they work as usual.
 
 - `focused_element()` returns `null`, `elements_at()` nothing and `debug_overlay()` /
   `debug_overlay_stats()` `undefined`, without asking native.
-- `window_size` holds the size from when the picker opened.
+- `window_size` and `window_state` hold the values read when the picker opened.
 - `set_image` and `set_image_pixels` wait until it closes, then upload the newest image per element.
 - `Scroller` and `Popover` need nothing from you.
 

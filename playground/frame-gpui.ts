@@ -10,7 +10,7 @@ forward_console();
 
 try {
 	// Dynamic, so a browser the wasm cannot start in is reported instead of failing the module graph.
-	const { GpuixRenderer } = await import('@gpuix/native');
+	const { GpuixRenderer } = await import('@gpuix-svelte/native');
 	const { render } = await import('gpuix-svelte');
 	const { set_remounting } = await import('gpuix-svelte/renderer');
 

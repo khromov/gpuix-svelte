@@ -3,7 +3,7 @@
  * all of `render()` but opening the window and starting the frame loop.
  */
 
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 
 export function seed_window({ created = false } = {}) {
 	const native = new TestGpuixRenderer();

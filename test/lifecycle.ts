@@ -5,7 +5,7 @@
  */
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { GpuixRenderer, TestGpuixRenderer } from '@gpuix/native';
+import { GpuixRenderer, TestGpuixRenderer } from '@gpuix-svelte/native';
 import renderer, { set_native, create_root, commit, queue_destroy, set_auto_commit, set_keyboard_focus_dim } from '../src/renderer.ts';
 import { focus_dim_on_render, handle_event, next_frame, render, start_frame_loop } from '../src/render.ts';
 import { render_hot } from '../src/hot.ts';
