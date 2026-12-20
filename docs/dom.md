@@ -167,8 +167,8 @@ is the DOM element.
   recognised and typed, since browsers sniff every raster format but that one), and
   `set_image_pixels(node, w, h, pixels, format)` draws them to a canvas first (`bgra` is swapped
   for you). The newest upload per element wins, as on GPUI.
-- `import 'gpuix-svelte/jxl'` does nothing and loads no addon: the browser shows a `.jxl` `src`
-  itself where it supports JPEG XL.
+- `import 'gpuix-svelte/jxl'` does nothing here: browsers that support JPEG XL show `.jxl` images
+  themselves.
 - `elements_at(x, y)` is `document.elementsFromPoint`.
 - `prompt_for_paths()` resolves to `null`: a page cannot learn a file's path. `read_native()` and
   `get_native()` return `null`, as they do when there is no window.

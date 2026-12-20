@@ -346,15 +346,15 @@ recording while the overlay is hidden. A hot reload keeps whatever mode is showi
 
 ## JPEG XL images
 
-GPUI decodes no JPEG XL, so `gpuix-svelte/jxl` does it with [`@napi-rs/image`](https://image.napi.rs),
-a native addon of 16 to 27 MB depending on the platform, which your app installs only if it wants
-this:
+GPUI can't decode JPEG XL by itself. To show `.jxl` images, install
+[`@napi-rs/image`](https://image.napi.rs):
 
 ```sh
 npm install @napi-rs/image
 ```
 
-Then import the module once in your entry, before `render()`:
+It isn't installed by default because it's a native addon of 16 to 27 MB, depending on the platform.
+Then import `gpuix-svelte/jxl` once in your entry file, before `render()`:
 
 ```ts
 import { render } from 'gpuix-svelte';
@@ -364,21 +364,19 @@ import App from './App.svelte';
 render(App);
 ```
 
-From then on an `<img>` whose `src` ends in `.jxl` shows the file. The `src` can be a path, a
-`file:` URL or an http(s) URL, in any case and with a query. The file is read and decoded off the
-main thread, then converted to GPUI's pixel format on it a slice at a time between frames, so a
-large photo takes a moment to appear but doesn't freeze the window. Native never sees that `src`.
+After that, any `<img>` whose `src` ends in `.jxl` shows the image. The `src` can be a file path, a
+`file:` URL or an http(s) URL, and a query string is fine. Images are decoded in the background, so a
+large photo may take a moment to appear, but it won't freeze the window.
 
-- While the file decodes, the element is clear, or keeps the JPEG XL image it already showed.
-- A later `src`, or the element going away, cancels a download or decode still running.
-- A file that can't be read or decoded is logged with `console.warn`, and its `src` goes to
-  native, which shows its usual failure box.
-- 16-bit and HDR images are scaled to 8 bits per channel, without tone mapping, and an animated
-  file shows as a still image.
-- A standalone build carries the addon only when the app imports `gpuix-svelte/jxl`.
-- In the [DOM build](dom.md) the import does nothing, since the browser decodes JPEG XL itself
-  where it supports it. The WebAssembly build has no JPEG XL: the import does nothing there either,
-  and GPUI shows its failure box for a `.jxl` `src`.
+- While an image loads, the `<img>` stays empty, or keeps showing the JPEG XL image it had before.
+- Changing the `src` or removing the element cancels a load that hasn't finished.
+- If a file can't be read or decoded, you get a warning in the console and the usual broken-image
+  box.
+- 16-bit and HDR images are converted to 8 bits per channel, without tone mapping. Animated files
+  show a single frame.
+- A standalone build only includes the addon if your app imports `gpuix-svelte/jxl`.
+- In the [DOM build](dom.md) the import does nothing, because browsers that support JPEG XL decode
+  it themselves. The WebAssembly build doesn't support JPEG XL at all.
 
 ## Other scripts and right-to-left text
 
