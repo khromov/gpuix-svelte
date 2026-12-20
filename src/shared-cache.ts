@@ -17,10 +17,12 @@ export function shared_cache<T>(limit: number, size_of: (value: T) => number) {
 		const before = kept.get(key);
 		if (before !== undefined) bytes -= size_of(before);
 		kept.delete(key);
+		// One value past the whole budget would push out everything else and still break it.
+		if (size_of(value) > limit) return;
 		kept.set(key, value);
 		bytes += size_of(value);
 		for (const [old, dropped] of kept) {
-			if (bytes <= limit || old === key) break;
+			if (bytes <= limit) break;
 			kept.delete(old);
 			bytes -= size_of(dropped);
 		}
@@ -52,12 +54,16 @@ export function shared_cache<T>(limit: number, size_of: (value: T) => number) {
 		}
 		const shared = job;
 		shared.waiting++;
+		let leave = () => {};
 		try {
 			return await new Promise<T>((resolve, reject) => {
+				leave = () => reject(signal.reason);
 				shared.promise.then(resolve, reject);
-				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+				signal.addEventListener('abort', leave, { once: true });
 			});
 		} finally {
+			// The caller's signal can outlive the wait (an `<img>` keeps its own), and the listener would hold the value past its eviction.
+			signal.removeEventListener('abort', leave);
 			// Taken out of `running` at once, so a caller arriving before the abort lands starts afresh instead of joining it.
 			if (--shared.waiting === 0 && running.get(key) === shared) {
 				running.delete(key);

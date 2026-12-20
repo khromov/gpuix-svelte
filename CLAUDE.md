@@ -1120,8 +1120,12 @@ for a commit or a dialog. `pixels.ts` converts a slice at a time between event-l
 5 ms of main thread per megapixel would otherwise freeze the window on a large photo. Decodes go
 through `shared_cache` (`src/shared-cache.ts`), so a file is decoded once however many elements
 show it or how often one is shown again: one run per key in flight, shared by every claim waiting on
-it and aborted only when none is, and results kept up to 256 MB, least recently used first. A local
-file's key carries its mtime and size, so an edited file decodes again. Keeping BGRA rather than
+it and aborted only when none is, and results kept up to 256 MB, least recently used first (one
+bigger than that isn't kept). A waiter takes its abort listener off when it finishes, since an
+`<img>` keeps its signal and the listener would pin evicted pixels. A local file's key is its
+absolute path plus mtime and size, so a relative `src` can't hit another directory's file after a
+`chdir` and an edited file decodes again. `set_native` aborts every claim (`claims`), because a
+second `mount_headless` swaps natives without unmounting and native throws on the old ids. Keeping BGRA rather than
 going through `bmp()` and `setImage` is deliberate: native decodes `setImage` bytes in one blocking
 call (62–74 ms for 11 MP), every time an image is shown, where re-uploading cached pixels costs a
 16 ms copy.

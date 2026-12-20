@@ -8,7 +8,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { flushSync } from 'svelte';
 import { TestGpuixRenderer } from '@gpuix/native';
@@ -16,6 +16,7 @@ import { Transformer } from '@napi-rs/image';
 import { bounds, check, find_test_id, finish, mount_headless, screenshot, settle, wait, wait_for } from 'gpuix-svelte/test';
 import { to_bgra } from '../src/pixels.ts';
 import { shared_cache } from '../src/shared-cache.ts';
+import { set_image_decoder } from '../src/renderer.ts';
 import Jxl from './Jxl.svelte';
 
 const bgra = async (raw: number[] | Uint8Array, type: number, count: number) => Array.from(await to_bgra(Uint8Array.from(raw), type, count));
@@ -109,6 +110,24 @@ for (const key of ['x', 'y', 'x', 'z']) await lru(key, value(key), live());
 const after_x = (await lru('x', value('x'), live()), lru_runs);
 const after_y = (await lru('y', value('y'), live()), lru_runs);
 check('past the budget the least recently used result goes first: y, not the x read after it', [after_x, after_y], [3, 4]);
+
+const watched = new AbortController();
+let listening = 0;
+const add = watched.signal.addEventListener.bind(watched.signal);
+const remove = watched.signal.removeEventListener.bind(watched.signal);
+watched.signal.addEventListener = ((...args: Parameters<typeof add>) => (listening++, add(...args))) as typeof add;
+watched.signal.removeEventListener = ((...args: Parameters<typeof remove>) => (listening--, remove(...args))) as typeof remove;
+await cache('e', run(5), watched.signal);
+check("a finished wait takes its listener off the caller's signal, which would otherwise hold the result past its eviction", listening, 0);
+
+const sized = shared_cache<number>(10, (v) => v);
+let sized_runs = 0;
+const size = (v: number) => async () => (sized_runs++, v);
+await sized('fits', size(6), live());
+await sized('huge', size(12), live());
+const after_huge = (await sized('huge', size(12), live()), sized_runs);
+const after_fits = (await sized('fits', size(6), live()), sized_runs);
+check('a result bigger than the whole budget is never kept, and pushes nothing else out', [after_huge, after_fits], [3, 3]);
 
 const fixture = (name: string) => fileURLToPath(new URL(`./jxl/${name}.jxl`, import.meta.url));
 const SUNSET = fixture('sunset_logo');
@@ -392,6 +411,34 @@ check(
 	[1, true]
 );
 
+count = decodes;
+app.set(19, relative(process.cwd(), copy));
+app.set(20, pathToFileURL(copy).href);
+settle();
+await Promise.all([shown(19, 32, 32), shown(20, 32, 32)]);
+check('a relative path and a file: URL for a file already decoded reuse it', decodes - count, 0);
+
+const second_mount = `${origin}/hold-d.jxl`;
+app.set(21, second_mount);
+settle();
+await wait_for(() => held.has('/hold-d.jxl'), { label: 'the request from the first mount' });
+const errors: unknown[] = [];
+const log_error = console.error;
+console.error = (...args: unknown[]) => void errors.push(args);
+const again = mount_headless(Jxl, { width: 200, height: 100 });
+await wait_for(() => held.get('/hold-d.jxl')?.closed, { label: 'the first mount\'s download to be dropped' });
+console.error = log_error;
+check('mounting again aborts what the earlier mount was decoding, whose element ids the new window would reject', [held.get('/hold-d.jxl')?.closed, errors], [true, []]);
+
+const fresh_app = again.component as unknown as typeof app;
+fresh_app.show([SPLINE]);
+settle();
+await shown(0, 32, 32);
+set_image_decoder(null);
+fresh_app.set(0, null);
+settle();
+check('removing a decoded src still empties native after the decoder is gone', srcs.get(id(0))?.at(-1), '');
+
 for (const { response } of held.values()) response.destroy();
 server.close();
-finish('jxl', 42);
+finish('jxl', 47);

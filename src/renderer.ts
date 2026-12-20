@@ -613,6 +613,8 @@ const CLEAR_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAA
 let image_decoder: ImageDecoder | null = null;
 /** Each `<img>` whose latest `src` the decoder took: the native node it was taken on, and its decode's abort. */
 const decoding = new WeakMap<ShadowNode, { id: number | null; abort: AbortController }>();
+/** The same aborts, which `set_native` fires: the elements they belong to have ids the new native rejects. */
+let claims = new Set<AbortController>();
 
 export function set_image_decoder(decoder: ImageDecoder | null) {
 	image_decoder = decoder;
@@ -620,15 +622,17 @@ export function set_image_decoder(decoder: ImageDecoder | null) {
 
 /** True when the element's latest `src` was the decoder's. */
 function drop_decode(el: ShadowNode) {
-	decoding.get(el)?.abort.abort();
+	const claim = decoding.get(el);
+	if (claim === undefined) return false;
+	claim.abort.abort();
+	claims.delete(claim.abort);
 	return decoding.delete(el);
 }
 
 /** True when the decoder took `src`, which native then never sees. */
 function decode_src(el: ShadowNode, value: unknown) {
-	if (image_decoder === null) return false;
 	const before = decoding.get(el);
-	if (typeof value !== 'string' || !image_decoder.claims(value)) {
+	if (typeof value !== 'string' || image_decoder === null || !image_decoder.claims(value)) {
 		// Native keeps uploaded pixels through a null `src`, so a removed one would leave the decoded image up.
 		if (!drop_decode(el) || value != null || el.nativeId === null) return false;
 		emit(['setCustomProp', el.nativeId, 'src', '']);
@@ -637,13 +641,14 @@ function decode_src(el: ShadowNode, value: unknown) {
 	drop_decode(el);
 	const abort = new AbortController();
 	decoding.set(el, { id: el.nativeId, abort });
+	claims.add(abort);
 	if (el.nativeId === null) return true;
 	// What an earlier decoded `src` put on this native node stays up until this one's pixels land.
 	if (before?.id !== el.nativeId) emit(['setCustomProp', el.nativeId, 'src', CLEAR_IMAGE]);
 	const { signal } = abort;
 	image_decoder.paint(el, value, signal).catch((error: unknown) => {
 		if (signal.aborted) return;
-		decoding.delete(el);
+		drop_decode(el);
 		console.warn(`[gpuix-svelte] could not decode <img src="${value}">: ${error_text(error)}`);
 		if (el.nativeId !== null) emit(['setCustomProp', el.nativeId, 'src', value]);
 	});
@@ -1020,6 +1025,8 @@ export function set_on_native(cb: () => void) {
 
 export function set_native(instance: NativeSink) {
 	native = instance;
+	for (const claim of claims) claim.abort();
+	claims = new Set();
 	queue = [];
 	by_id = new Map();
 	pending_destroy = new Set();

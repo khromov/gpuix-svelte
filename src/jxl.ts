@@ -4,6 +4,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Transformer } from '@napi-rs/image';
 import { set_image_decoder } from './renderer.ts';
@@ -31,10 +32,10 @@ function path_of(src: string) {
 	}
 }
 
-/** A file's key changes with the file, so an edited one decodes again. */
+/** A file's key is its absolute path, whatever the spelling or working directory, and changes with the file, so an edited one decodes again. */
 async function key_of(src: string) {
 	if (is_http(src)) return src;
-	const file = file_of(src);
+	const file = resolve(file_of(src));
 	const { mtimeMs, size } = await stat(file);
 	return `${file}\0${mtimeMs}\0${size}`;
 }

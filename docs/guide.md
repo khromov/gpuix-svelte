@@ -371,8 +371,8 @@ large photo may take a moment to appear, but it won't freeze the window.
 - A new image is blank until it has loaded. When you change the `src` from one `.jxl` to another,
   the old image stays up until the new one is ready, so it doesn't flash blank in between.
 - Each file is decoded once. Showing it again, or on several `<img>`s at once, reuses the decoded
-  image; up to 256 MB of decoded images are kept for that. A file that changes on disk is decoded
-  again.
+  image; up to 256 MB of decoded images are kept for that, and a single image bigger than that is
+  decoded each time it's shown. A file that changes on disk is decoded again.
 - Changing the `src` or removing the element cancels a load that hasn't finished, unless another
   `<img>` is waiting for the same file.
 - If a file can't be read or decoded, you get a warning in the console and the usual broken-image
