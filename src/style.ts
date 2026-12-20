@@ -6,7 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
-import { convert_colors, evaluate_math, parse_box_shadow, parse_linear_gradient } from './css-values.ts';
+import { evaluate_math, fade_color_mix, has_math, parse_box_shadow, parse_linear_gradient } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -138,6 +138,34 @@ const PSEUDO_ATTRS = [
 
 /** A struct on the Rust side — `boxShadow` is parsed in `assign_struct` before this runs; the pseudo styles stay rejected as declarations. */
 const NEVER = set_of<Exclude<keyof StyleDesc, Takes<string | number | boolean>>>()(['boxShadow', 'hover', 'active', 'focusVisible']);
+
+/** Every key CSS text reaches: all but the nested pseudo styles, plus what `expand` and `assign_struct` take apart. */
+const REACHABLE = new Set([...NUMBER_ONLY, ...TEXT_ONLY, ...BOOLEAN, ...DIMENSION, 'fontWeight', 'boxShadow', 'backgroundImage', 'inset']);
+
+/** The words native's `apply_styles` matches for its keyword keys; `visible` undoes a `hidden` by being anything else, and `overflow: auto` reads as `scroll`. */
+const KEYWORDS: Readonly<Record<string, ReadonlySet<string> | undefined>> = Object.fromEntries(
+	Object.entries({
+		display: 'flex grid',
+		flexDirection: 'row column',
+		flexWrap: 'wrap wrap-reverse nowrap',
+		alignItems: 'center start flex-start end flex-end stretch baseline',
+		alignSelf: 'center start flex-start end flex-end stretch baseline',
+		alignContent: 'center start flex-start end flex-end between space-between around space-around evenly space-evenly stretch normal',
+		justifyContent: 'center start flex-start end flex-end between space-between around space-around evenly space-evenly',
+		position: 'relative absolute fixed',
+		overflow: 'hidden scroll auto visible',
+		overflowX: 'hidden scroll auto visible',
+		overflowY: 'hidden scroll auto visible',
+		borderStyle: 'solid dashed',
+		textAlign: 'left center right start',
+		whiteSpace: 'nowrap normal',
+		textOverflow: 'ellipsis ellipsis-start',
+		textDecoration: 'underline line-through none',
+		visibility: 'hidden visible',
+		pointerEvents: 'none auto',
+		userSelect: 'none text auto'
+	}).map(([key, words]) => [key, new Set(words.split(' '))])
+);
 
 /** GPUI has no `inset` field, so that one expands even when it holds one value. */
 const BOX: Record<string, string[] | undefined> = {
@@ -376,24 +404,52 @@ function accepts(key: string, value: StyleValue) {
 	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
 }
 
+/** Set while `supports_declaration` parses, which only wants to know whether anything was dropped. */
+let probing = false;
+let probe_dropped = false;
+
 function warn_once(key: string, message: string) {
-	if (warned.has(key)) return;
+	if (probing || warned.has(key)) return;
 	warned.add(key);
 	console.warn(`[gpuix-svelte] ${message}`);
+}
+
+function drop(key: string, message: string) {
+	if (probing) probe_dropped = true;
+	else warn_once(key, message);
+}
+
+/**
+ * Whether a declaration would reach GPUI, for a sheet built ahead of time such as `gpuix-svelte/tailwind`'s. One that
+ * reads a variable is judged by its property alone, since what it resolves to is only known on the element.
+ */
+export function supports_declaration(property: string, value: string): boolean {
+	const key = camel(property);
+	if (!REACHABLE.has(key)) return false;
+	if (value.includes('var(')) return true;
+	if (KEYWORDS[key] && !KEYWORDS[key].has(value)) return false;
+	probing = true;
+	probe_dropped = false;
+	try {
+		parse_css_text(`${property}: ${value}`);
+		return !probe_dropped;
+	} finally {
+		probing = false;
+	}
 }
 
 /** The two struct-valued keys CSS text can reach: a shadow list, and a gradient on `background`. */
 function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 	if (key === 'boxShadow') {
 		const shadows = parse_box_shadow(value);
-		if (shadows === null) warn_once(key, `dropped unsupported style value \`${key}: ${value}\``);
+		if (shadows === null) drop(key, `dropped unsupported style value \`${key}: ${value}\``);
 		else put(out, key, shadows);
 		return true;
 	}
 	if ((key === 'background' || key === 'backgroundImage') && /gradient\(/i.test(value)) {
 		const gradient = parse_linear_gradient(value);
 		if (gradient === null) {
-			warn_once(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
+			drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
 			return true;
 		}
 		const { dropped_stops, ...background } = gradient;
@@ -401,8 +457,9 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 		put(out, 'background', background);
 		return true;
 	}
-	if (key === 'backgroundImage' && value.trim().toLowerCase() === 'none') {
-		if (typeof out.background === 'object' && out.background !== null) delete out.background;
+	if (key === 'backgroundImage') {
+		if (value.trim().toLowerCase() !== 'none') drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
+		else if (typeof out.background === 'object' && out.background !== null) delete out.background;
 		return true;
 	}
 	return false;
@@ -414,7 +471,6 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
  * so drop it and say so once per property.
  */
 function assign(out: GpuiStyle, key: string, value: string) {
-	if (/(?<![\w-])(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
 	if (assign_struct(out, key, value)) return;
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
@@ -427,10 +483,7 @@ function assign(out: GpuiStyle, key: string, value: string) {
 	else if (typeof coerced === 'string' && DIMENSION.has(key) && INTRINSIC.test(coerced)) coerced = 'auto';
 
 	if (!accepts(key, coerced)) {
-		if (!warned.has(key)) {
-			warned.add(key);
-			console.warn(`[gpuix-svelte] dropped unsupported style value \`${key}: ${value}\``);
-		}
+		drop(key, `dropped unsupported style value \`${key}: ${value}\``);
 		return;
 	}
 
@@ -506,9 +559,16 @@ export function parse_css_text(css: string | null | undefined, from: Scope | nul
 
 		let value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
-		if (/(?<![\w-])(?:calc|min|max|clamp)\(/i.test(value)) value = evaluate_math(value);
+		if (has_math(value)) value = evaluate_math(value);
 
 		const key = camel(property);
+		if (/(?<![\w-])color-mix\(/i.test(value)) {
+			value = fade_color_mix(value);
+			if (/(?<![\w-])color-mix\(/i.test(value)) {
+				drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI mixes a colour with \`transparent\` only`);
+				continue;
+			}
+		}
 		if (!expand(out, key, value)) assign(out, key, value);
 	}
 

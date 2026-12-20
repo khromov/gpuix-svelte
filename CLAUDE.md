@@ -773,7 +773,7 @@ Three layers, `src/`:
 render.ts    window lifecycle + frame loop  ─┐
 renderer.ts  shadow tree → GPUI projection   ├─ style.ts (CSS text → GpuiStyle), css-values.ts and events.ts translate for it
 compile.ts   .svelte → JS + the ?v=N buster ─┘
-  css-values.ts    pure calc()/min()/max()/clamp(), oklch()/oklab()/color-mix(), box-shadow and linear-gradient() parsers
+  css-values.ts    CSS math (@csstools/css-calc), color-mix() with transparent, box-shadow and linear-gradient(), over @csstools' tokenizer
   tailwind.ts      `gpuix-svelte/tailwind`: Tailwind CSS v4 bridge (4 optional peers: tailwindcss, @tailwindcss/node, @tailwindcss/oxide, lightningcss)
   tailwind-web.ts  `svelte-custom-renderer` + `browser` entry: real use_tailwind/root_style for prebuilt sheets, compiler no-ops
   tailwind-dom.ts  DOM default entry: type-only imports, typed no-ops
@@ -1097,7 +1097,9 @@ coerced to a number is the fatal one, while native ignores a string it can't rea
 `NEVER` (structs CSS text can't build on its own, though `boxShadow` and `linear-gradient()` are
 parsed in `assign_struct` via `src/css-values.ts` before this check; `background` supersedes
 `backgroundColor` because native reads `background_color` before `background`). A value
-that fails is dropped with a one-time warning per property. A trailing `!important` is stripped
+that fails is dropped with a one-time warning per property. `supports_declaration` runs the same
+checks quietly, plus native's keyword lists (`KEYWORDS`), which is how `gpuix-svelte/tailwind`
+decides what to report as dropped without a table of its own. A trailing `!important` is stripped
 first. A few spellings are rewritten before the check: `Nrem` → `N × 16` (GPUI's rem size, which
 gpuix never changes), `overflow*: auto` → `scroll` (native matches only `scroll`/`hidden`),
 `max-content`/`min-content`/`fit-content(...)` → `auto` on dimension keys, `aspect-ratio: 16 / 9`
@@ -1105,6 +1107,21 @@ gpuix never changes), `overflow*: auto` → `scroll` (native matches only `scrol
 unquoted (GPUI matches one name exactly), and `'true'`/`'false'` → booleans on `BOOLEAN`
 keys. `em` stays dropped because it means the inherited font size, which the renderer cannot see,
 and `vh`/`vw` because a class rule is parsed at compile time and nothing re-resolves on resize.
+
+**`css-values.ts`** does no colour arithmetic: native parses colours with csscolorparser 0.8, which
+reads every CSS Color 4 function and relative colour syntax, for colour keys, shadows and gradient
+stops alike, so colours ship as written. Native has no `color-mix()`, and the one Tailwind writes,
+a colour mixed with `transparent`, is that colour with its alpha scaled in any space, so it becomes
+`oklab(from X l a b / calc(alpha * p))` (native's relative `calc()` takes one operator, and no
+percentages); any other mix is dropped with a warning. Math goes through `@csstools/css-calc`, so it
+follows the spec (`calc(2px + 0)` stays unsolved, `calc(10px / 0)` is infinite); `rem` becomes px
+only inside a math function, and an infinite length
+becomes 9999px, since GPUI clamps a radius to its box. A bare `0` reaches a sum from lightningcss,
+which prints a `<length>` `@property`'s `initial-value: 0px` as `0`, so the Tailwind bridge puts the
+unit back there. `@csstools/css-tokenizer` and `css-parser-algorithms` (css-calc's peers) are also the
+tokenizer for `box-shadow` and `linear-gradient()`. A colour there is any one function, hash or
+ident, unchecked: native drops a shadow whose colour it can't read on its own, keeping the rest of
+the list. `gradient-parser` was tried and rejected: it throws on `in oklab` and on `oklch()` stops.
 
 **`events.ts`** maps Svelte's lowercased event names (`onmouseenter` → `mouseenter`) onto GPUI's
 camelCase ones through `@gpuix/native/host`'s `EVENT_PROPS`; unknown events are dropped silently.

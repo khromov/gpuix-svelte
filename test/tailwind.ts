@@ -86,8 +86,8 @@ check('a font size brings a pixel line height', style_of(s, 'text-sm'), { fontSi
 check('a unitless leading never reaches GPUI as pixels', style_of(s, 'text-sm leading-tight'), { fontSize: 14, lineHeight: 20 });
 check('a spacing leading does', style_of(s, 'text-sm leading-6'), { fontSize: 14, lineHeight: 24 });
 check('palette colours stay variables', s.rules['bg-background'][0].css, 'background-color: var(--background)');
-check('and resolve from the root', style_of(s, 'bg-background'), { backgroundColor: '#ffffff' });
-check('a faded palette colour', style_of(s, 'bg-background/50').backgroundColor, '#ffffff80');
+check('and resolve from the root', style_of(s, 'bg-background'), { backgroundColor: 'oklch(100% 0 0)' });
+check('a faded palette colour becomes relative colour syntax', style_of(s, 'bg-background/50').backgroundColor, 'oklab(from oklch(100% 0 0) l a b / calc(alpha * 0.5))');
 check('theme colours are inlined', /^background-color: oklch\(/.test(String(s.rules['bg-red-500'][0].css)), true);
 check('radii built from an app variable', [style_of(s, 'rounded-lg'), style_of(s, 'rounded-md')], [{ borderRadius: 8 }, { borderRadius: 6.4 }]);
 check('rounded-full', style_of(s, 'rounded-full'), { borderRadius: 9999 });
@@ -111,7 +111,7 @@ check('hover and dark border defaults stay scoped', [
 	{ borderColor: '#eee', borderStyle: 'solid', borderWidth: 1 },
 	8
 ]);
-check('neutral palette converts achromatic oklch none hue', style_of(s, 'bg-neutral-500').backgroundColor, '#737373');
+check('theme oklch() colours reach native as written', style_of(s, 'bg-neutral-500').backgroundColor, 'oklch(55.6% 0 none)');
 check('so does one side', style_of(s, 'border-b').borderColor, '#eee');
 check('truncate', style_of(s, 'truncate'), { textOverflow: 'ellipsis', whiteSpace: 'nowrap', overflow: 'hidden' });
 check('sizes keep percent', [style_of(s, 'w-1/2'), style_of(s, 'h-[42px]'), style_of(s, 'h-screen')], [{ width: '50%' }, { height: 42 }, { height: '100%' }]);
@@ -133,15 +133,15 @@ check('a scroll container gets the scrollbar the base layer asks for', style_of(
 	overflowY: 'scroll'
 });
 
-check('hover becomes a native state', style_of(s, 'hover:bg-background'), { hover: { backgroundColor: '#ffffff' } });
-check('focus maps to focusVisible', style_of(s, 'focus:bg-background'), { focusVisible: { backgroundColor: '#ffffff' } });
+check('hover becomes a native state', style_of(s, 'hover:bg-background'), { hover: { backgroundColor: 'oklch(100% 0 0)' } });
+check('focus maps to focusVisible', style_of(s, 'focus:bg-background'), { focusVisible: { backgroundColor: 'oklch(100% 0 0)' } });
 check('breakpoints become media', s.rules['md:flex'].at(-1)?.media, ['(width >= 48rem)']);
 check('a shadow composes from Tailwind variables', style_of(s, 'shadow-sm').boxShadow, [
 	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' },
 	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' }
 ]);
 check('a focus ring takes its colour from a sibling state utility, beside the shadow', style_of(s, 'shadow-sm focus-visible:ring-2 focus-visible:ring-ring/50').focusVisible?.boxShadow, [
-	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: '#3366ff80' },
+	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklab(from #36f l a b / calc(alpha * 0.5))' },
 	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' },
 	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' }
 ]);
@@ -149,8 +149,8 @@ check('a gradient composes from direction and stops', style_of(s, 'bg-linear-to-
 	type: 'linear-gradient',
 	angle: 90,
 	stops: [
-		{ color: '#ffffff', position: 0 },
-		{ color: '#000000', position: 1 }
+		{ color: 'oklch(100% 0 0)', position: 0 },
+		{ color: 'oklch(0% 0 0)', position: 1 }
 	],
 	colorSpace: 'oklab'
 });
@@ -178,8 +178,8 @@ check('dark: ring variable never leaks outside .dark', [
 	(style_of(s, 'ring-2 ring-blue-500 dark:ring-red-500').boxShadow as Array<unknown> | undefined)?.[0],
 	(style_of(s, 'ring-2 ring-blue-500 dark:ring-red-500', { dark: true }).boxShadow as Array<unknown> | undefined)?.[0]
 ], [
-	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: '#2b7fff' },
-	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: '#fb2c36' }
+	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklch(62.3% .214 259.815)' },
+	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklch(63.7% .237 25.331)' }
 ]);
 check('space-y becomes a gap', [style_of(s, 'space-y-2'), 'space-y-2' in s.approximated], [{ display: 'flex', flexDirection: 'column', rowGap: 8 }, true]);
 check('competing space-y utilities rank in stylesheet order', [style_of(s, 'space-y-2 space-y-4'), style_of(s, 'space-y-4 space-y-2')], [
@@ -189,9 +189,9 @@ check('competing space-y utilities rank in stylesheet order', [style_of(s, 'spac
 check('an explicit display wins over the flex column', style_of(s, 'grid space-y-2'), { display: 'grid', flexDirection: 'column', rowGap: 8 });
 check('from its own value, with no gap utility in the sources, including rem', [style_of(s, 'space-y-1.5'), style_of(s, 'space-x-[3px]'), style_of(s, 'space-x-[1rem]')], [{ display: 'flex', flexDirection: 'column', rowGap: 6 }, { columnGap: 3 }, { columnGap: 16 }]);
 check("the html and body styles become the root style, dropping sizes and leaving Tailwind's system font stack to GPUI", s.root_style, 'line-height: 24px; background-color: var(--background); color: var(--foreground)');
-check('dark: applies to descendants inside .dark only', [style_of(s, 'dark:bg-red-500'), style_of(s, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, '#fb2c36']);
+check('dark: applies to descendants inside .dark only', [style_of(s, 'dark:bg-red-500'), style_of(s, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
 const where_dark = await sheet(['dark', 'dark:bg-red-500'], `@import 'tailwindcss';\n@custom-variant dark (&:where(.dark, .dark *));`);
-check('Tailwind documented :where(.dark, .dark *) variant works', [style_of(where_dark, 'dark:bg-red-500'), style_of(where_dark, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, '#fb2c36']);
+check('Tailwind documented :where(.dark, .dark *) variant works', [style_of(where_dark, 'dark:bg-red-500'), style_of(where_dark, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
 check('what GPUI cannot match is reported', ['mx-auto', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'hover:from-red-500', 'rounded-tl-[50%]', 'h-[.5vh]', 'w-[50dvw]'].every((name) => s.dropped.includes(name)), true);
 check('and only that', s.dropped.includes('p-4') || s.dropped.includes('shadow-sm'), false);
 
@@ -206,8 +206,8 @@ check('root_style keeps fill defaults alongside stylesheet root declarations', r
 	height: '100%',
 	position: 'relative',
 	lineHeight: 24,
-	backgroundColor: '#ffffff',
-	color: '#000000'
+	backgroundColor: 'oklch(100% 0 0)',
+	color: 'oklch(0% 0 0)'
 });
 
 const web_empty = await tailwind_web.tailwind('ignored.css');
@@ -247,17 +247,17 @@ if (mounted) {
 		width: 80,
 		height: 48,
 		padding: 16,
-		backgroundColor: '#ffffff',
+		backgroundColor: 'oklch(100% 0 0)',
 		borderRadius: 8
 	});
-	check('inside .dark the palette switches', find_test_id('dark-card')?.style?.backgroundColor, '#000000');
+	check('inside .dark the palette switches', find_test_id('dark-card')?.style?.backgroundColor, 'oklch(0% 0 0)');
 	check('order ranks utilities regardless of class order in the renderer', [find_test_id('order-a')?.style, find_test_id('order-b')?.style], [
 		{ padding: 16, paddingRight: 8, paddingLeft: 8 },
 		{ padding: 16, paddingRight: 8, paddingLeft: 8 }
 	]);
 	check('a component scoped rule outranks Tailwind utilities', find_test_id('order-scoped')?.style?.paddingLeft, 33);
 	check('inset shadow survives onto the mounted element', find_test_id('shadow-inset')?.style?.boxShadow, [
-		{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 6, color: '#ff0000', inset: true }
+		{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 6, color: 'red', inset: true }
 	]);
 
 	const dir = mkdtempSync(join(tmpdir(), 'gpuix-tailwind-shot-'));

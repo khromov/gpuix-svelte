@@ -40,12 +40,15 @@ work for class rules, which are translated the same way.
   declares one for itself and what is inside it (`.card { --token: #fff; }`,
   `style="--token: #fff"`), and from a style prop on a component (`<Card --token="#fff" />`). See
   [Theming with CSS variables](#theming-with-css-variables).
-- Any CSS colour syntax: hex, `rgb()`, `hsl()`, named colours, and `oklch()`, `oklab()` and
-  `color-mix()` (in `srgb`, `oklab` or `oklch`, the last mixed as rectangular `oklab`; other spaces
-  like `srgb-linear` or `lab` are rejected), which gpuix-svelte works out as hex before GPUI sees them.
-  Other CSS Color 4 functions (`lab()`, `lch()`, `hwb()`, `color()`, relative colours) pass through unconverted.
-- `calc()`, `min()`, `max()` and `clamp()` over `px`, `rem` and plain numbers, worked out after the
-  `var()`s in them resolve. One mixing `%` with a length (`calc(100% - 1px)`) has no answer and is dropped.
+- Any CSS Color 4 syntax: hex, named colours, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`,
+  `oklab()`, `oklch()`, `color()` and relative colours (`oklch(from red l c h / 0.5)`). Colours
+  outside sRGB are clipped to it.
+- `color-mix()` of a colour and `transparent`, in any space, which is how Tailwind writes an opacity
+  modifier (`bg-primary/50`). A mix of two colours is dropped with a warning.
+- `calc()` and the other CSS math functions (`min()`, `max()`, `clamp()`, `round()`, `abs()` and the
+  rest), worked out after the `var()`s in them resolve. One mixing `%` with a length
+  (`calc(100% - 1px)`) has no answer and is dropped, and so is one adding a bare `0` to a length
+  (`calc(2px + 0)`), as in a browser.
 - `box-shadow`, any number of layers, `inset` included. A layer coloured `currentcolor` is painted
   black, since there is no current colour to hand it.
 - `background` or `background-image` as a `linear-gradient()`: an angle or `to <side>`, an optional

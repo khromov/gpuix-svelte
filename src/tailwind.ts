@@ -15,8 +15,9 @@ import { compile } from '@tailwindcss/node';
 import { Scanner } from '@tailwindcss/oxide';
 import { Features, transform } from 'lightningcss';
 import { parseCss, type AST } from 'svelte/compiler';
-import { args_at, evaluate_math, split_top } from './css-values.ts';
+import { evaluate_math, split_top } from './css-values.ts';
 import { parse_media_query } from './media.ts';
+import { supports_declaration } from './style.ts';
 import { root_style, use_tailwind } from './tailwind-web.ts';
 import type { ClassRule, Pseudo, RootRule } from './types.ts';
 
@@ -47,46 +48,6 @@ const PSEUDOS: Record<string, State> = {
 	'focus-visible': 'focusVisible'
 };
 
-/** What GPUI has a field for (docs/styling.md); everything else is dropped quietly. */
-const SUPPORTED = new Set(
-	`display flex-direction flex-wrap flex-grow flex-shrink flex-basis gap row-gap column-gap align-items align-self
-	align-content justify-content grid-template-columns grid-template-rows width height min-width min-height max-width
-	max-height aspect-ratio padding padding-top padding-right padding-bottom padding-left margin margin-top margin-right
-	margin-bottom margin-left position top right bottom left inset overflow overflow-x overflow-y background
-	background-color background-image color border-color opacity border-width border-top-width border-right-width
-	border-bottom-width border-left-width border-style border-radius border-top-left-radius border-top-right-radius
-	border-bottom-left-radius border-bottom-right-radius box-shadow outline-width outline-color outline-offset font-size
-	font-family font-weight text-align line-height white-space text-overflow text-decoration line-clamp visibility
-	cursor pointer-events user-select scrollbar-color scrollbar-width`.split(/\s+/)
-);
-
-/** Keyword properties and the values GPUI reads; anything else would be dropped with a warning at runtime. */
-const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
-	Object.entries({
-		display: 'flex grid',
-		'flex-direction': 'row column',
-		'flex-wrap': 'wrap wrap-reverse nowrap',
-		'align-items': 'center start end flex-start flex-end stretch baseline',
-		'align-self': 'center start end flex-start flex-end stretch baseline',
-		'align-content': 'center start end flex-start flex-end space-between space-around space-evenly stretch normal',
-		'justify-content': 'center start end flex-start flex-end space-between space-around space-evenly',
-		position: 'relative absolute fixed',
-		overflow: 'hidden scroll auto',
-		'overflow-x': 'hidden scroll auto',
-		'overflow-y': 'hidden scroll auto',
-		'border-style': 'solid dashed',
-		'text-align': 'left center right start',
-		'white-space': 'nowrap normal',
-		'text-overflow': 'ellipsis',
-		'text-decoration': 'underline line-through none',
-		visibility: 'hidden visible',
-		'pointer-events': 'none auto',
-		'user-select': 'none text auto'
-	}).map(([property, values]) => [property, new Set(values.split(' '))])
-);
-
-/** Lengths only, so `auto` or `%` there is GPUI rejecting the value. */
-const PIXEL_ONLY = /^(?:padding|margin|gap|row-gap|column-gap|top|right|bottom|left|inset|border(?:-[\w-]+)*-(?:width|radius)|outline-(?:width|offset)|font-size|line-height|flex-basis|scrollbar-width)/;
 const SIZES = /^(?:min-|max-)?(?:width|height)$/;
 
 const LOGICAL: Record<string, [string, string]> = {
@@ -145,6 +106,16 @@ const BASE_DEFAULTS: Array<[property: string, needed_by: RegExp]> = [
 	['scrollbar-color', SCROLLS],
 	['scrollbar-width', SCROLLS]
 ];
+
+/** The argument list of the call whose `(` is at `open`, and the index just past its `)`, or `[-1]` end when unclosed. */
+function args_at(value: string, open: number): [string, number] {
+	let depth = 0;
+	for (let i = open; i < value.length; i++) {
+		if (value[i] === '(') depth++;
+		else if (value[i] === ')' && --depth === 0) return [value.slice(open + 1, i), i + 1];
+	}
+	return [value.slice(open + 1), -1];
+}
 
 /**
  * Inlines `var()`s that `inline` names, recursively, and keeps every other one as written (with a
@@ -219,9 +190,7 @@ function lower(property: string, value: string, approx: (why: string) => void): 
 		approx('GPUI has no `display: none`, so it is `visibility: hidden` out of the flow; use {#if} to take it out');
 		return [['visibility', 'hidden'], ['position', 'absolute']];
 	}
-	if (!SUPPORTED.has(property)) return [];
 	value = KEYWORD_ALIASES[property]?.[value] ?? value;
-	if (KEYWORDS[property] && !value.includes('var(') && !KEYWORDS[property].has(value)) return [];
 	if (property === 'opacity' && /%$/.test(value)) value = String(parseFloat(value) / 100);
 	// lightningcss writes `calc(infinity * 1px)` as the largest float; GPUI clamps a radius to its box anyway.
 	value = value.replace(/\b\d+(?:\.\d+)?e\+?\d+px\b/gi, '9999px');
@@ -237,12 +206,11 @@ function lower(property: string, value: string, approx: (why: string) => void): 
 	// The app's root fills the window, so a full viewport is the whole of it.
 	if (SIZES.test(property)) value = value.replace(/^100(?:d|s|l)?v[hw]$/, '100%');
 	if (property === 'scrollbar-width') value = value === 'thin' ? '8px' : value === 'none' ? '0' : value;
-	if (PIXEL_ONLY.test(property) && /%|\bauto\b/.test(value)) return [];
 	if (/(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:em|vh|vw|dvh|dvw|svh|svw|lvh|lvw|vmin|vmax|vi|vb|ch|ex|cqw|cqh)\b/.test(value)) return [];
 	if (/\b(?:inherit|initial|unset|revert)\b/.test(value)) return [];
 	// GPUI reads a unitless line-height as pixels; one that came from a ratio has no font size here to scale by.
 	if (property === 'line-height' && /^[\d.]+$/.test(value)) return [];
-	return [[property, value]];
+	return supports_declaration(property, value) ? [[property, value]] : [];
 }
 
 /** `.a\:b` to `a:b`, and CSS's hex escapes. */
@@ -355,8 +323,11 @@ export function flatten(css: string): TailwindSheet {
 		for (const node of nodes) {
 			if (node.type === 'Atrule') {
 				if (node.name === 'property') {
-					const value = node.block ? declarations(node.block).find((d) => d.property === 'initial-value')?.value : undefined;
-					if (value !== undefined) initial[node.prelude.trim().slice(2)] = value;
+					const decls = node.block ? declarations(node.block) : [];
+					const value = decls.find((d) => d.property === 'initial-value')?.value;
+					const syntax = decls.find((d) => d.property === 'syntax')?.value ?? '';
+					// lightningcss prints a registered length's `0px` as `0`, which `calc(2px + var(--tw-ring-offset-width))` can't add to.
+					if (value !== undefined) initial[node.prelude.trim().slice(2)] = value.trim() === '0' && syntax.includes('<length') ? '0px' : value;
 				} else if (node.name === 'layer') {
 					collect(children(node), node.prelude.trim());
 				} else if (node.name === 'media') {

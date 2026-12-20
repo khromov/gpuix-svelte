@@ -202,9 +202,9 @@ console.warn = (message) => dropped.push(String(message));
 check('unsupported unit is dropped, not shipped', parse_css_text('font-size: 1em'), {});
 check('so are viewport units', parse_css_text('height: 50vh; width: 10vw'), {});
 check('box-shadow parses into the shadow list GPUI takes', parse_css_text('box-shadow: 0 2px 4px rgba(0,0,0,.2)'), {
-	boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadRadius: 0, color: '#00000033' }]
+	boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadRadius: 0, color: 'rgba(0,0,0,.2)' }]
 });
-check('a box-shadow it cannot read is dropped', parse_css_text('box-shadow: 0 2px wobbly'), {});
+check('a box-shadow it cannot read is dropped', parse_css_text('box-shadow: 0 2px 1em #000'), {});
 // GPUI types these as bare `f64`, so `auto` and `%` are just as fatal as `1em`.
 check('auto never reaches a pixel-only key', parse_css_text('margin: 0 auto'), {
 	marginTop: 0,
