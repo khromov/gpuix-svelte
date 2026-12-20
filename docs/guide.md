@@ -368,7 +368,8 @@ After that, any `<img>` whose `src` ends in `.jxl` shows the image. The `src` ca
 `file:` URL or an http(s) URL, and a query string is fine. Images are decoded in the background, so a
 large photo may take a moment to appear, but it won't freeze the window.
 
-- While an image loads, the `<img>` stays empty, or keeps showing the JPEG XL image it had before.
+- A new image is blank until it has loaded. When you change the `src` from one `.jxl` to another,
+  the old image stays up until the new one is ready, so it doesn't flash blank in between.
 - Changing the `src` or removing the element cancels a load that hasn't finished.
 - If a file can't be read or decoded, you get a warning in the console and the usual broken-image
   box.
