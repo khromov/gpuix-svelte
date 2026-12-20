@@ -28,7 +28,13 @@
 		"./register": "./src/register.ts",
 		"./test": "./src/test.ts",
 		"./automation": "./src/automation.ts",
-		"./tailwind": "./src/tailwind.ts",
+		"./tailwind": {
+			"svelte-custom-renderer": {
+				"browser": "./src/tailwind-web.ts",
+				"default": "./src/tailwind.ts"
+			},
+			"default": "./src/tailwind-dom.ts"
+		},
 		"./components/*": {
 			"svelte-custom-renderer": "./src/components/*",
 			"default": "./src/components/dom/*"
@@ -80,6 +86,7 @@
 		"demo:ui": "node bin/gpuix-svelte.js packages/ui/showcase/main.ts",
 		"demo:ui-app": "node bin/gpuix-svelte.js examples/ui-app/main.ts",
 		"demo:tailwind": "node bin/gpuix-svelte.js examples/tailwind/main.ts",
+		"demo:tailwind-dom": "node scripts/dom.ts --root examples/tailwind",
 		"demo:ui-dom": "node scripts/dom.ts --root packages/ui/showcase",
 		"pack:ui": "node scripts/publish-ui.ts pack",
 		"publish:ui": "node scripts/publish-ui.ts publish",
@@ -162,6 +169,7 @@
 		"bun:demo:cross": "node bin/gpuix-svelte.js --bun examples/cross-target/main.ts",
 		"bun:demo:ui": "node bin/gpuix-svelte.js --bun packages/ui/showcase/main.ts",
 		"bun:demo:ui-app": "node bin/gpuix-svelte.js --bun examples/ui-app/main.ts",
+		"bun:demo:tailwind": "node bin/gpuix-svelte.js --bun examples/tailwind/main.ts",
 		"bun:tutorial": "node bin/gpuix-svelte.js --bun examples/tutorial/main.ts",
 		"bun:test": "npm run bun:typecheck && npm run bun:test:reorder && npm run bun:test:smoke && npm run bun:test:autocommit && npm run bun:test:style && npm run bun:test:fonts && npm run bun:test:rtl && npm run bun:test:rtl-text && npm run bun:test:props && npm run bun:test:teardown && npm run bun:test:lifecycle && npm run bun:test:compile && npm run bun:test:css && npm run bun:test:css-values && npm run bun:test:tailwind && npm run bun:test:module && npm run bun:test:vars && npm run bun:test:root-vars && npm run bun:test:scoped-vars && npm run bun:test:style-props && npm run bun:test:scroller && npm run bun:test:dialog && npm run bun:test:hitbox && npm run bun:test:auxclick && npm run bun:test:window-keys && npm run bun:test:tab && npm run bun:test:button && npm run bun:test:titlebar && npm run bun:test:portal && npm run bun:test:host && npm run bun:test:overlay && npm run bun:test:window && npm run bun:test:media && npm run bun:test:helpers && npm run bun:test:search && npm run bun:test:tooltip && npm run bun:test:cross-target && npm run bun:test:dom && npm run bun:test:ui && npm run bun:test:ui-dom && npm run bun:test:docs && npm run bun:test:automation && npm run bun:test:bundle && npm run bun:test:update && npm run bun:test:launcher && npm run bun:test:migrate && npm run bun:test:linked && npm run bun:test:wrong-svelte",
 		"bun:test:cross-target": "node bin/gpuix-svelte.js --bun test/cross-target.ts",

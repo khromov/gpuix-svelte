@@ -771,8 +771,12 @@ Three layers, `src/`:
 
 ```
 render.ts    window lifecycle + frame loop  ─┐
-renderer.ts  shadow tree → GPUI projection   ├─ style.ts (CSS text → GpuiStyle) and events.ts (event names) translate for it
+renderer.ts  shadow tree → GPUI projection   ├─ style.ts (CSS text → GpuiStyle), css-values.ts and events.ts translate for it
 compile.ts   .svelte → JS + the ?v=N buster ─┘
+  css-values.ts    pure calc()/min()/max()/clamp(), oklch()/oklab()/color-mix(), box-shadow and linear-gradient() parsers
+  tailwind.ts      `gpuix-svelte/tailwind`: Tailwind CSS v4 bridge (4 optional peers: tailwindcss, @tailwindcss/node, @tailwindcss/oxide, lightningcss)
+  tailwind-web.ts  `svelte-custom-renderer` + `browser` entry: real use_tailwind/root_style for prebuilt sheets, compiler no-ops
+  tailwind-dom.ts  DOM default entry: type-only imports, typed no-ops
   compile-core.ts  the compile step itself, no node:* ─ also what the docs' playground runs in the browser
   types.ts     ShadowNode, GpuixEvent, GpuiStyle, Mutation, … ─ re-exported as types from `gpuix-svelte`
   html.d.ts    the gpuixHTML markup namespace ─ `gpuix-svelte/html`
@@ -782,7 +786,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   index.ts     web.ts plus render_hot ─ the desktop entry
   web.ts       the `browser` condition's entry ─ IS_GPUIX → true
   dom.ts       the entry without `svelte-custom-renderer` ─ the DOM build for Vite / SvelteKit; IS_GPUIX → false
-  reset.ts     the DOM build's CSS reset, one `:where()` rule per tag GPUI draws bare ─ a new alias tag adds its entry here
+  reset.ts     the DOM build's CSS reset, wrapped in an anonymous `@layer` with `:where()` per tag GPUI draws bare (so Tailwind v4's `@layer utilities` outranks it) ─ a new alias tag adds its entry here
   register.ts  Node loader (module.registerHooks) ─ the default
   plugin.ts    Bun loader (Bun.plugin) + Bun.build hooks ─ the `bun:*` scripts, build.ts, scripts/web.ts
   loader-config.ts  RENDERER_MODULE and WRONG_SVELTE ─ no svelte import, so a loader checks the install before compile.ts loads
@@ -1090,7 +1094,9 @@ through sets `set_of` checks against host.d.ts's `StyleDesc`: `NUMBER_ONLY` (`f6
 `opacity`, `flexGrow` and the like, where `1em`, `50%` and `auto` are fatal), `DIMENSION`
 (`width`/`height`/`min*`/`max*`, which take `%` or `auto`), `TEXT_ONLY` (`String`: a value that
 coerced to a number is the fatal one, while native ignores a string it can't read), `BOOLEAN`, and
-`NEVER` (structs CSS text can't build, such as `boxShadow` and the pseudo-style objects). A value
+`NEVER` (structs CSS text can't build on its own, though `boxShadow` and `linear-gradient()` are
+parsed in `assign_struct` via `src/css-values.ts` before this check; `background` supersedes
+`backgroundColor` because native reads `background_color` before `background`). A value
 that fails is dropped with a one-time warning per property. A trailing `!important` is stripped
 first. A few spellings are rewritten before the check: `Nrem` → `N × 16` (GPUI's rem size, which
 gpuix never changes), `overflow*: auto` → `scroll` (native matches only `scroll`/`hidden`),

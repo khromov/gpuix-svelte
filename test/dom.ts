@@ -477,7 +477,7 @@ check("the first instance's window key handler went with it", [keydown_listeners
 const resets = [...document.head.querySelectorAll('style[data-gpuix-svelte]')];
 check(
 	"render() takes the browser's button look off once, under any rule of the app's",
-	[resets.length, document.head.firstElementChild === resets[0], resets[0]?.textContent?.startsWith(':where(button){')],
+	[resets.length, document.head.firstElementChild === resets[0], resets[0]?.textContent?.startsWith('@layer{:where(button){')],
 	[1, true, true]
 );
 

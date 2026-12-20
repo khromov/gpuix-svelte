@@ -136,7 +136,7 @@ const PSEUDO_ATTRS = [
 	['focusVisible', 'focus-visible']
 ] as const;
 
-/** A struct on the Rust side — CSS text can never produce one. */
+/** A struct on the Rust side — `boxShadow` is parsed in `assign_struct` before this runs; the pseudo styles stay rejected as declarations. */
 const NEVER = set_of<Exclude<keyof StyleDesc, Takes<string | number | boolean>>>()(['boxShadow', 'hover', 'active', 'focusVisible']);
 
 /** GPUI has no `inset` field, so that one expands even when it holds one value. */
@@ -157,7 +157,7 @@ const BOX: Record<string, string[] | undefined> = {
  * GPUI reads a longhand over its shorthand whatever the order, so a later
  * `padding: 20px` has to clear the longhands an earlier `padding: 12px 24px` left.
  */
-const SUPERSEDES: Record<string, string[] | undefined> = { ...BOX, gap: ['rowGap', 'columnGap'] };
+const SUPERSEDES: Record<string, string[] | undefined> = { ...BOX, gap: ['rowGap', 'columnGap'], background: ['backgroundColor'] };
 
 function put(out: GpuiStyle, key: string, value: GpuiStyle[string]) {
 	const longhands = SUPERSEDES[key];
@@ -401,7 +401,11 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 		put(out, 'background', background);
 		return true;
 	}
-	return key === 'backgroundImage' && value.trim() === 'none';
+	if (key === 'backgroundImage' && value.trim().toLowerCase() === 'none') {
+		if (typeof out.background === 'object' && out.background !== null) delete out.background;
+		return true;
+	}
+	return false;
 }
 
 /**
@@ -410,7 +414,7 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
  * so drop it and say so once per property.
  */
 function assign(out: GpuiStyle, key: string, value: string) {
-	if (/\b(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
+	if (/(?<![\w-])(?:oklch|oklab|color-mix)\(/i.test(value)) value = convert_colors(value);
 	if (assign_struct(out, key, value)) return;
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
@@ -502,7 +506,7 @@ export function parse_css_text(css: string | null | undefined, from: Scope | nul
 
 		let value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
-		if (/\b(?:calc|min|max|clamp)\(/i.test(value)) value = evaluate_math(value);
+		if (/(?<![\w-])(?:calc|min|max|clamp)\(/i.test(value)) value = evaluate_math(value);
 
 		const key = camel(property);
 		if (!expand(out, key, value)) assign(out, key, value);

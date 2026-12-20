@@ -6,14 +6,14 @@
 
 import type { BoxShadow, LinearGradientBackground } from '@gpuix/native/host';
 
-/** The argument list of the call whose `(` is at `open`, and the index just past its `)`. */
+/** The argument list of the call whose `(` is at `open`, and the index just past its `)`, or `[-1]` end when unclosed. */
 export function args_at(value: string, open: number): [string, number] {
 	let depth = 0;
 	for (let i = open; i < value.length; i++) {
 		if (value[i] === '(') depth++;
 		else if (value[i] === ')' && --depth === 0) return [value.slice(open + 1, i), i + 1];
 	}
-	return [value.slice(open + 1), value.length];
+	return [value.slice(open + 1), -1];
 }
 
 /** Splits on `sep` (a comma, or any whitespace for ' ') outside parentheses. */
@@ -68,6 +68,10 @@ function evaluate(expr: string): Quantity | null {
 	let i = 0;
 	const primary = (): Quantity | null => {
 		const token = tokens[i++];
+		if ((token === '+' || token === '-') && tokens[i] === '(') {
+			const inner = primary();
+			return inner === null ? null : token === '-' ? { n: -inner.n, unit: inner.unit } : inner;
+		}
 		if (token !== '(') return token === undefined ? null : quantity(token);
 		const inner = sum();
 		return tokens[i++] === ')' ? inner : null;
@@ -91,12 +95,12 @@ function evaluate(expr: string): Quantity | null {
 		return left;
 	};
 	const result = sum();
-	return i === tokens.length ? result : null;
+	return i === tokens.length && result !== null && Number.isFinite(result.n) ? result : null;
 }
 
 const format = ({ n, unit }: Quantity) => `${+n.toFixed(4)}${unit}`;
 
-const MATH = /\b(calc|min|max|clamp)\(/gi;
+const MATH = /(?<![\w-])(calc|min|max|clamp)\(/gi;
 
 /**
  * Works out every `calc()`, `min()`, `max()` and `clamp()` it can, innermost first. One it can't
@@ -104,27 +108,27 @@ const MATH = /\b(calc|min|max|clamp)\(/gi;
  */
 export function evaluate_math(value: string): string {
 	for (;;) {
-		let last: RegExpExecArray | null = null;
+		let replaced = false;
 		for (const m of value.matchAll(MATH)) {
-			// The innermost call is the last one whose arguments hold no other call.
-			const [args] = args_at(value, m.index + m[1].length);
-			if (!/\b(?:calc|min|max|clamp)\(/i.test(args)) last = m as RegExpExecArray;
+			const name = m[1].toLowerCase();
+			const [args, end] = args_at(value, m.index + m[1].length);
+			if (end === -1 || /(?<![\w-])(?:calc|min|max|clamp)\(/i.test(args)) continue;
+			const parts = (name === 'calc' ? [args] : split_top(args, ',')).map(evaluate);
+			let result: Quantity | null = null;
+			const unit = parts.find((p) => p !== null && p.unit !== '')?.unit ?? '';
+			if (parts.length > 0 && parts.every((p) => p !== null && (p.unit === unit || p.n === 0))) {
+				const ns = parts.map((p) => p!.n);
+				if (name === 'calc') result = parts[0];
+				else if (name === 'min') result = { n: Math.min(...ns), unit };
+				else if (name === 'max') result = { n: Math.max(...ns), unit };
+				else if (ns.length === 3) result = { n: Math.max(ns[0], Math.min(ns[1], ns[2])), unit };
+			}
+			if (result === null || !Number.isFinite(result.n)) continue;
+			value = value.slice(0, m.index) + format(result) + value.slice(end);
+			replaced = true;
+			break;
 		}
-		if (last === null) return value;
-		const name = last[1].toLowerCase();
-		const [args, end] = args_at(value, last.index + last[1].length);
-		const parts = (name === 'calc' ? [args] : split_top(args, ',')).map(evaluate);
-		let result: Quantity | null = null;
-		if (parts.every((p) => p !== null) && parts.every((p) => p!.unit === parts[0]!.unit || p!.n === 0)) {
-			const ns = parts.map((p) => p!.n);
-			const unit = parts.find((p) => p!.unit)?.unit ?? '';
-			if (name === 'calc') result = parts[0];
-			else if (name === 'min') result = { n: Math.min(...ns), unit };
-			else if (name === 'max') result = { n: Math.max(...ns), unit };
-			else if (ns.length === 3) result = { n: Math.min(Math.max(ns[0], ns[1]), ns[2]), unit };
-		}
-		if (result === null) return value;
-		value = value.slice(0, last.index) + format(result) + value.slice(end);
+		if (!replaced) return value;
 	}
 }
 
@@ -133,7 +137,8 @@ export function evaluate_math(value: string): string {
 /** Straight (not premultiplied) sRGB, every channel 0 to 1. */
 type Rgba = [r: number, g: number, b: number, a: number];
 
-const num = (part: string, percent_of = 1) => (part.endsWith('%') ? (parseFloat(part) / 100) * percent_of : parseFloat(part));
+const num = (part: string, percent_of = 1) =>
+	part === 'none' ? 0 : part.endsWith('%') ? (parseFloat(part) / 100) * percent_of : parseFloat(part);
 const linear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const gamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
 const clamp01 = (c: number) => Math.min(1, Math.max(0, c));
@@ -161,7 +166,26 @@ function rgb_to_oklab(r: number, g: number, b: number): [number, number, number]
 	];
 }
 
+function hue_deg(token: string): number | null {
+	const trimmed = token.trim();
+	if (trimmed === 'none') return 0;
+	const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)?$/i.exec(trimmed);
+	if (!m) return null;
+	const n = parseFloat(m[1]);
+	switch (m[2]?.toLowerCase()) {
+		case 'turn':
+			return n * 360;
+		case 'rad':
+			return (n * 180) / Math.PI;
+		case 'grad':
+			return n * 0.9;
+		default:
+			return n;
+	}
+}
+
 function hsl_to_rgb(h: number, s: number, l: number): [number, number, number] {
+	h = ((h % 360) + 360) % 360;
 	const f = (n: number) => {
 		const k = (n + h / 30) % 12;
 		return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
@@ -169,20 +193,63 @@ function hsl_to_rgb(h: number, s: number, l: number): [number, number, number] {
 	return [f(0), f(8), f(4)];
 }
 
-/** `r g b / a` and the legacy `r, g, b, a` both. */
-function channels(args: string): [string[], string] {
-	const [main, alpha] = args.split('/').map((s) => s.trim());
-	const parts = main.includes(',') ? main.split(',').map((s) => s.trim()) : main.split(/\s+/);
-	return [parts.slice(0, 3), alpha ?? parts[3] ?? '1'];
+/** `r g b / a` and the legacy `r, g, b, a` both, without mixing comma and slash syntax. */
+function channels(args: string): [string[], string] | null {
+	const slashed = args.split('/');
+	if (slashed.length > 2) return null;
+	const main = slashed[0].trim();
+	const alpha = slashed[1]?.trim();
+	if (main.includes(',')) {
+		if (alpha !== undefined) return null;
+		const parts = main.split(',').map((s) => s.trim());
+		if (parts.length < 3 || parts.length > 4) return null;
+		return [parts.slice(0, 3), parts[3] ?? '1'];
+	}
+	const parts = main.split(/\s+/).filter(Boolean);
+	if (parts.length !== 3) return null;
+	return [parts, alpha ?? '1'];
 }
 
-/** Any colour this file can do arithmetic on: hex, `rgb()`, `hsl()`, `oklch()`, `oklab()`, `color-mix()`, `transparent`, `black`, `white`. */
+const NAMED_COLORS: Record<string, string> = {
+	aliceblue: 'f0f8ff', antiquewhite: 'faebd7', aqua: '00ffff', aquamarine: '7fffd4', azure: 'f0ffff',
+	beige: 'f5f5dc', bisque: 'ffe4c4', black: '000000', blanchedalmond: 'ffebcd', blue: '0000ff',
+	blueviolet: '8a2be2', brown: 'a52a2a', burlywood: 'deb887', cadetblue: '5f9ea0', chartreuse: '7fff00',
+	chocolate: 'd2691e', coral: 'ff7f50', cornflowerblue: '6495ed', cornsilk: 'fff8dc', crimson: 'dc143c',
+	cyan: '00ffff', darkblue: '00008b', darkcyan: '008b8b', darkgoldenrod: 'b8860b', darkgray: 'a9a9a9',
+	darkgreen: '006400', darkgrey: 'a9a9a9', darkkhaki: 'bdb76b', darkmagenta: '8b008b', darkolivegreen: '556b2f',
+	darkorange: 'ff8c00', darkorchid: '9932cc', darkred: '8b0000', darksalmon: 'e9967a', darkseagreen: '8fbc8f',
+	darkslateblue: '483d8b', darkslategray: '2f4f4f', darkslategrey: '2f4f4f', darkturquoise: '00ced1',
+	darkviolet: '9400d3', deeppink: 'ff1493', deepskyblue: '00bfff', dimgray: '696969', dimgrey: '696969',
+	dodgerblue: '1e90ff', firebrick: 'b22222', floralwhite: 'fffaf0', forestgreen: '228b22', fuchsia: 'ff00ff',
+	gainsboro: 'dcdcdc', ghostwhite: 'f8f8ff', gold: 'ffd700', goldenrod: 'daa520', gray: '808080',
+	green: '008000', greenyellow: 'adff2f', grey: '808080', honeydew: 'f0fff0', hotpink: 'ff69b4',
+	indianred: 'cd5c5c', indigo: '4b0082', ivory: 'fffff0', khaki: 'f0e68c', lavender: 'e6e6fa',
+	lavenderblush: 'fff0f5', lawngreen: '7cfc00', lemonchiffon: 'fffacd', lightblue: 'add8e6', lightcoral: 'f08080',
+	lightcyan: 'e0ffff', lightgoldenrodyellow: 'fafad2', lightgray: 'd3d3d3', lightgreen: '90ee90',
+	lightgrey: 'd3d3d3', lightpink: 'ffb6c1', lightsalmon: 'ffa07a', lightseagreen: '20b2aa',
+	lightskyblue: '87cefa', lightslategray: '778899', lightslategrey: '778899', lightsteelblue: 'b0c4de',
+	lightyellow: 'ffffe0', lime: '00ff00', limegreen: '32cd32', linen: 'faf0e6', magenta: 'ff00ff',
+	maroon: '800000', mediumaquamarine: '66cdaa', mediumblue: '0000cd', mediumorchid: 'ba55d3',
+	mediumpurple: '9370db', mediumseagreen: '3cb371', mediumslateblue: '7b68ee', mediumspringgreen: '00fa9a',
+	mediumturquoise: '48d1cc', mediumvioletred: 'c71585', midnightblue: '191970', mintcream: 'f5fffa',
+	mistyrose: 'ffe4e1', moccasin: 'ffe4b5', navajowhite: 'ffdead', navy: '000080', oldlace: 'fdf5e6',
+	olive: '808000', olivedrab: '6b8e23', orange: 'ffa500', orangered: 'ff4500', orchid: 'da70d6',
+	palegoldenrod: 'eee8aa', palegreen: '98fb98', paleturquoise: 'afeeee', palevioletred: 'db7093',
+	papayawhip: 'ffefd5', peachpuff: 'ffdab9', peru: 'cd853f', pink: 'ffc0cb', plum: 'dda0dd',
+	powderblue: 'b0e0e6', purple: '800080', rebeccapurple: '663399', red: 'ff0000', rosybrown: 'bc8f8f',
+	royalblue: '4169e1', saddlebrown: '8b4513', salmon: 'fa8072', sandybrown: 'f4a460', seagreen: '2e8b57',
+	seashell: 'fff5ee', sienna: 'a0522d', silver: 'c0c0c0', skyblue: '87ceeb', slateblue: '6a5acd',
+	slategray: '708090', slategrey: '708090', snow: 'fffafa', springgreen: '00ff7f', steelblue: '4682b4',
+	tan: 'd2b48c', teal: '008080', thistle: 'd8bfd8', tomato: 'ff6347', turquoise: '40e0d0', violet: 'ee82ee',
+	wheat: 'f5deb3', white: 'ffffff', whitesmoke: 'f5f5f5', yellow: 'ffff00', yellowgreen: '9acd32'
+};
+
+/** Any colour this file can do arithmetic on: hex, `rgb()`, `hsl()`, `oklch()`, `oklab()`, `color-mix()`, `transparent` and CSS named colours. */
 export function parse_color(color: string): Rgba | null {
 	color = color.trim().toLowerCase();
 	if (color === 'transparent') return [0, 0, 0, 0];
-	if (color === 'black') return [0, 0, 0, 1];
-	if (color === 'white') return [1, 1, 1, 1];
-	const hex = /^#([0-9a-f]{3,8})$/.exec(color);
+	const named = Object.hasOwn(NAMED_COLORS, color) ? `#${NAMED_COLORS[color]}` : color;
+	const hex = /^#([0-9a-f]{3,8})$/.exec(named);
 	if (hex) {
 		let digits = hex[1];
 		if (digits.length === 5 || digits.length === 7) return null;
@@ -195,36 +262,62 @@ export function parse_color(color: string): Rgba | null {
 	const [args, end] = args_at(color, call[1].length);
 	if (end !== color.length) return null;
 	if (call[1] === 'color-mix') return mix(args);
-	const [[x, y, z], alpha] = channels(args);
-	if (z === undefined) return null;
-	const a = clamp01(num(alpha));
+	const parsed = channels(args);
+	if (parsed === null) return null;
+	const [[x, y, z], alpha] = parsed;
+	const a = num(alpha);
+	if (!Number.isFinite(a)) return null;
+	const ca = clamp01(a);
 	switch (call[1]) {
 		case 'rgb':
-		case 'rgba':
-			return [num(x, 255) / 255, num(y, 255) / 255, num(z, 255) / 255, a];
+		case 'rgba': {
+			const [r, g, b] = [num(x, 255) / 255, num(y, 255) / 255, num(z, 255) / 255];
+			return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? [r, g, b, ca] : null;
+		}
 		case 'hsl':
-		case 'hsla':
-			return [...hsl_to_rgb(parseFloat(x), num(y.endsWith('%') ? y : `${y}%`), num(z.endsWith('%') ? z : `${z}%`)), a];
-		case 'oklab':
-			return [...oklab_to_rgb(num(x), num(y, 0.4), num(z, 0.4)), a];
+		case 'hsla': {
+			const h = hue_deg(x);
+			const s = num(y.endsWith('%') ? y : `${y}%`);
+			const l = num(z.endsWith('%') ? z : `${z}%`);
+			return h !== null && Number.isFinite(s) && Number.isFinite(l) ? [...hsl_to_rgb(h, s, l), ca] : null;
+		}
+		case 'oklab': {
+			const [l, la, lb] = [num(x), num(y, 0.4), num(z, 0.4)];
+			return Number.isFinite(l) && Number.isFinite(la) && Number.isFinite(lb) ? [...oklab_to_rgb(l, la, lb), ca] : null;
+		}
 		case 'oklch': {
-			const hue = (parseFloat(z) * Math.PI) / 180;
+			const l = num(x);
 			const chroma = num(y, 0.4);
-			return [...oklab_to_rgb(num(x), chroma * Math.cos(hue), chroma * Math.sin(hue)), a];
+			const deg = hue_deg(z);
+			if (deg === null || !Number.isFinite(l) || !Number.isFinite(chroma)) return null;
+			const hue = (deg * Math.PI) / 180;
+			return [...oklab_to_rgb(l, chroma * Math.cos(hue), chroma * Math.sin(hue)), ca];
 		}
 	}
 	return null;
 }
 
+const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+const MIX_SPACES = new Set(['srgb', 'oklab', 'oklch']);
+
+function parse_color_space(tokens: string[]): 'srgb' | 'oklab' | null {
+	if (tokens.length === 0 || !MIX_SPACES.has(tokens[0])) return null;
+	if (tokens.length === 1) return tokens[0] === 'srgb' ? 'srgb' : 'oklab';
+	if (tokens[0] === 'oklch' && tokens.length === 3 && HUE_METHODS.has(tokens[1]) && tokens[2] === 'hue') return 'oklab';
+	return null;
+}
+
 /**
- * `color-mix(in <space>, A [p], B [q])`, with CSS's percentage normalisation and premultiplied
- * alpha. Polar spaces mix as their rectangular twin (`oklch` as `oklab`), which only differs in
- * the hue path between two saturated colours.
+ * `color-mix(in <space>, A [p], B [q])` for `srgb`, `oklab` and `oklch`, with CSS's percentage
+ * normalisation and premultiplied alpha. `oklch` mixes as rectangular `oklab`, which only differs
+ * in the hue path between two saturated colours; other spaces are rejected as null.
  */
 function mix(args: string): Rgba | null {
 	const [space, ...colors] = split_top(args, ',');
-	const method = /^in\s+([a-z-]+)/.exec(space)?.[1];
-	if (!method || colors.length !== 2) return null;
+	const space_tokens = space.trim().split(/\s+/);
+	if (space_tokens[0] !== 'in' || colors.length !== 2) return null;
+	const method = parse_color_space(space_tokens.slice(1));
+	if (method === null) return null;
 	const stops = colors.map((stop) => {
 		const after = /^(.*?)\s+([\d.]+)%$/.exec(stop);
 		const before = /^([\d.]+)%\s+(.*)$/.exec(stop);
@@ -240,7 +333,7 @@ function mix(args: string): Rgba | null {
 	const alpha_scale = Math.min(1, sum);
 	[p1, p2] = [p1 / sum, p2 / sum];
 
-	const lab = method.startsWith('ok');
+	const lab = method === 'oklab';
 	const to_space = (c: Rgba) => (lab ? rgb_to_oklab(c[0], c[1], c[2]) : [c[0], c[1], c[2]]);
 	const [ca, cb] = [to_space(a.color), to_space(b.color)];
 	const alpha = a.color[3] * p1 + b.color[3] * p2;
@@ -256,9 +349,10 @@ export const to_hex = ([r, g, b, a]: Rgba) => `#${byte(r)}${byte(g)}${byte(b)}${
 
 /** Rewrites every colour GPUI can't parse itself (`oklch()`, `oklab()`, `color-mix()`) as hex, in place. */
 export function convert_colors(value: string): string {
-	for (const m of [...value.matchAll(/\b(?:oklch|oklab|color-mix)\(/gi)].reverse()) {
+	for (const m of [...value.matchAll(/(?<![\w-])(?:oklch|oklab|color-mix)\(/gi)].reverse()) {
 		const open = m.index + m[0].length - 1;
 		const [, end] = args_at(value, open);
+		if (end === -1) continue;
 		const color = parse_color(value.slice(m.index, end));
 		if (color) value = value.slice(0, m.index) + to_hex(color) + value.slice(end);
 	}
@@ -270,29 +364,57 @@ export function convert_colors(value: string): string {
 const LENGTH = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem)?$/i;
 const px = (token: string) => (/rem$/i.test(token) ? parseFloat(token) * 16 : parseFloat(token));
 
+function split_commas_raw(value: string): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < value.length; i++) {
+		const c = value[i];
+		if (c === '(') depth++;
+		else if (c === ')') depth--;
+		else if (depth === 0 && c === ',') {
+			parts.push(value.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	parts.push(value.slice(start).trim());
+	return parts;
+}
+
 /**
  * `none` or a comma list of `[inset] x y [blur [spread]] [color]`. A layer that paints nothing
  * (Tailwind's `0 0 #0000` placeholders) is left out; null means a layer couldn't be read.
  */
 export function parse_box_shadow(value: string): BoxShadow[] | null {
-	if (value.trim() === 'none') return [];
+	if (value.trim().toLowerCase() === 'none') return [];
+	const layers = split_commas_raw(value);
+	if (layers.some((layer) => layer === '')) return null;
 	const shadows: BoxShadow[] = [];
-	for (const layer of split_top(value, ',')) {
+	for (const layer of layers) {
 		const lengths: number[] = [];
 		let inset = false;
 		let color: Rgba | null = null;
+		let reading_lengths = false;
+		let lengths_done = false;
 		for (const token of split_top(layer, ' ')) {
-			if (token.toLowerCase() === 'inset') inset = true;
-			else if (LENGTH.test(token)) lengths.push(px(token));
-			else if (color !== null) return null;
+			if (token.toLowerCase() === 'inset') {
+				if (inset || reading_lengths) return null;
+				inset = true;
+			} else if (LENGTH.test(token)) {
+				if (lengths_done) return null;
+				reading_lengths = true;
+				lengths.push(px(token));
+			} else if (color !== null) return null;
 			// GPUI has no current colour to hand a shadow, so `currentcolor` reads as the CSS default text colour.
 			else {
+				if (reading_lengths) lengths_done = true;
 				color = token.toLowerCase() === 'currentcolor' ? [0, 0, 0, 1] : parse_color(token);
 				if (color === null) return null;
 			}
 		}
 		if (lengths.length < 2 || lengths.length > 4) return null;
 		const [offsetX, offsetY, blurRadius = 0, spreadRadius = 0] = lengths;
+		if (blurRadius < 0) return null;
 		color ??= [0, 0, 0, 1];
 		if (color[3] === 0 || (offsetX === 0 && offsetY === 0 && blurRadius === 0 && spreadRadius === 0)) continue;
 		shadows.push({ offsetX, offsetY, blurRadius, spreadRadius, color: to_hex(color), ...(inset && { inset }) });
@@ -326,6 +448,7 @@ function side_angle(words: string[]): number | null {
 	if (angles.length === 0 || angles.length > 2 || angles.some((a) => a === undefined)) return null;
 	if (angles.length === 1) return angles[0];
 	const [a, b] = angles.sort((x, y) => x - y);
+	if (b - a === 0 || b - a === 180) return null;
 	return b - a === 270 ? 315 : (a + b) / 2;
 }
 
@@ -336,19 +459,39 @@ export type Gradient = LinearGradientBackground & { dropped_stops: number };
  * so with more the first and last are kept and `dropped_stops` says how many went.
  */
 export function parse_linear_gradient(value: string): Gradient | null {
-	const m = /^(?:repeating-)?linear-gradient\(/i.exec(value.trim());
-	if (!m || m[0].startsWith('repeating')) return null;
-	const [args, end] = args_at(value.trim(), m[0].length - 1);
-	if (end !== value.trim().length) return null;
-	const parts = split_top(args, ',');
+	const trimmed = value.trim();
+	const m = /^(?:repeating-)?linear-gradient\(/i.exec(trimmed);
+	if (!m || /^repeating-/i.test(m[0])) return null;
+	const [args, end] = args_at(trimmed, m[0].length - 1);
+	if (end !== trimmed.length) return null;
+	const parts = split_commas_raw(args);
+	if (parts.length === 0 || parts.some((p) => p === '')) return null;
 
 	let degrees = 180;
 	let colorSpace: LinearGradientBackground['colorSpace'];
 	const first = parts[0].toLowerCase().split(/\s+/);
 	const space_at = first.indexOf('in');
-	const direction = space_at === -1 ? first : first.slice(0, space_at);
-	const space = space_at === -1 ? null : first[space_at + 1];
-	const is_direction = space !== null || direction[0] === 'to' || (direction.length === 1 && angle(direction[0]) !== null);
+	let direction: string[];
+	let space_tokens: string[];
+	if (space_at === 0) {
+		const dir_at = first.findIndex((t, i) => i > 1 && (t === 'to' || angle(t) !== null));
+		if (dir_at === -1) {
+			space_tokens = first.slice(1);
+			direction = [];
+		} else {
+			space_tokens = first.slice(1, dir_at);
+			direction = first.slice(dir_at);
+		}
+	} else {
+		direction = space_at === -1 ? first : first.slice(0, space_at);
+		space_tokens = space_at === -1 ? [] : first.slice(space_at + 1);
+	}
+	if (space_at !== -1) {
+		const parsed_space = parse_color_space(space_tokens);
+		if (parsed_space === null) return null;
+		colorSpace = parsed_space;
+	}
+	const is_direction = colorSpace !== undefined || direction[0] === 'to' || (direction.length === 1 && angle(direction[0]) !== null);
 	if (is_direction) {
 		parts.shift();
 		if (direction.length > 0) {
@@ -356,15 +499,14 @@ export function parse_linear_gradient(value: string): Gradient | null {
 			if (read === null) return null;
 			degrees = read;
 		}
-		if (space) colorSpace = space.startsWith('ok') ? 'oklab' : 'srgb';
 	}
 
 	const stops = parts.map((part) => {
 		const tokens = split_top(part, ' ');
-		const position = tokens.length > 1 && /%$/.test(tokens.at(-1)!) ? parseFloat(tokens.pop()!) / 100 : null;
+		const position = tokens.length > 1 && /^[+-]?(?:\d+\.?\d*|\.\d+)%$/.test(tokens.at(-1)!) ? parseFloat(tokens.pop()!) / 100 : null;
 		return { color: parse_color(tokens.join(' ')), position };
 	});
-	if (stops.length < 2 || stops.some((s) => s.color === null)) return null;
+	if (stops.length < 2 || stops.some((s) => s.color === null || (s.position !== null && !Number.isFinite(s.position)))) return null;
 	const [from, to] = [stops[0], stops.at(-1)!];
 	return {
 		type: 'linear-gradient',
