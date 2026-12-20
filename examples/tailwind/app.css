@@ -2,46 +2,50 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.985 0.005 326);
-  --foreground: oklch(0.145 0.008 326);
-  --card: oklch(1 0 0);
-  --muted-foreground: oklch(0.45 0.02 323.02);
-  --primary: oklch(0.45 0.085 224.283);
-  --primary-foreground: oklch(0.984 0.019 200.873);
-  --border: oklch(0 0 0 / 10%);
-  --ring: oklch(0.542 0.034 322.5);
-  --radius: 0.625rem;
+	--background: oklch(0.985 0.005 280);
+	--foreground: oklch(0.145 0.01 280);
+	--card: oklch(1 0 0);
+	--muted: oklch(0.955 0.006 280);
+	--muted-foreground: oklch(0.45 0.02 280);
+	--primary: oklch(0.48 0.14 235);
+	--primary-foreground: oklch(0.985 0.01 220);
+	--border: oklch(0 0 0 / 12%);
+	--ring: oklch(0.55 0.14 235);
+	--radius: 0.625rem;
 }
 
 .dark {
-  --background: oklch(0.145 0.008 326);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.212 0.019 322.12);
-  --muted-foreground: oklch(0.711 0.019 323.02);
-  --primary: oklch(0.715 0.143 215.221);
-  --primary-foreground: oklch(0.302 0.056 229.695);
-  --border: oklch(1 0 0 / 10%);
+	--background: oklch(0.145 0.012 275);
+	--foreground: oklch(0.975 0.005 275);
+	--card: oklch(0.21 0.016 275);
+	--muted: oklch(0.265 0.018 275);
+	--muted-foreground: oklch(0.71 0.02 275);
+	--primary: oklch(0.715 0.143 215.221);
+	--primary-foreground: oklch(0.21 0.04 230);
+	--border: oklch(1 0 0 / 14%);
+	--ring: oklch(0.715 0.143 215.221);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-border: var(--border);
-  --color-ring: var(--ring);
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-border: var(--border);
+	--color-ring: var(--ring);
+	--radius-lg: var(--radius);
+	--radius-md: calc(var(--radius) - 2px);
 }
 
 @layer base {
-  * {
-    border-color: var(--color-border);
-  }
-  body {
-    background-color: var(--color-background);
-    color: var(--color-foreground);
-  }
+	* {
+		border-color: var(--color-border);
+	}
+	body {
+		background-color: var(--color-background);
+		color: var(--color-foreground);
+	}
 }
