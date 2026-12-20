@@ -119,6 +119,8 @@ for (const name of ['gpuix-svelte', 'gpuix-svelte-ui']) {
 
 // Node refuses to strip types under node_modules, so the installed package must run as plain JS.
 if (existsSync(join(consumer, 'node_modules/tsx'))) throw new Error('tsx was installed into the consumer');
+// JPEG XL support is opt-in, so an app that never asked for it must not carry the addon.
+if (existsSync(join(consumer, 'node_modules/@napi-rs/image'))) throw new Error('the optional peer @napi-rs/image was installed into the consumer');
 for (const name of ['gpuix-svelte', 'gpuix-svelte-ui']) {
 	const installed = join(consumer, 'node_modules', name);
 	const typescript = (readdirSync(installed, { recursive: true }) as string[]).filter(
@@ -136,6 +138,9 @@ function resolved(specifier: string, conditions: string[]): string {
 for (const [specifier, conditions, expected] of [
 	['gpuix-svelte', [], '/lib/dom.js'],
 	['gpuix-svelte', ['svelte-custom-renderer'], '/lib/index.js'],
+	['gpuix-svelte/jxl', [], '/lib/jxl-web.js'],
+	['gpuix-svelte/jxl', ['svelte-custom-renderer'], '/lib/jxl.js'],
+	['gpuix-svelte/jxl', ['svelte-custom-renderer', 'browser'], '/lib/jxl-web.js'],
 	['gpuix-svelte/components/Scroller.svelte', [], '/src/components/dom/Scroller.svelte'],
 	['gpuix-svelte/components/Scroller.svelte', ['svelte-custom-renderer'], '/src/components/Scroller.svelte'],
 	['gpuix-svelte-ui', [], '/node_modules/gpuix-svelte-ui/lib/index.js'],

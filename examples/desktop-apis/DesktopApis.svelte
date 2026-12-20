@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readFileSync } from 'node:fs';
+	import { readFileSync, statSync } from 'node:fs';
 	import {
 		minimize_window,
 		zoom_window,
@@ -17,7 +17,8 @@
 	import Scroller from 'gpuix-svelte/components/Scroller.svelte';
 	import { onDestroy } from 'svelte';
 
-	const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|ico)$/i;
+	const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|ico|jxl)$/i;
+	const JPEG_XL = /\.jxl$/i;
 
 	let paths = $state<string[]>([]);
 	let picker_note = $state('');
@@ -40,11 +41,21 @@
 	}
 
 	const first_image = $derived(paths.find((p) => IMAGE.test(p)) ?? null);
+	const first_jxl = $derived(first_image !== null && JPEG_XL.test(first_image));
 
-	// The bytes go straight to native, so the image never becomes a data URL in a mutation.
+	// The bytes go straight to native, so the image never becomes a data URL in a mutation; native reads no JPEG XL, so that one goes through src.
 	$effect(() => {
-		if (first_image && preview) set_image(preview, readFileSync(first_image));
+		if (first_image && !first_jxl && preview) set_image(preview, readFileSync(first_image));
 	});
+
+	const jxl = (name: string, alt: string) => {
+		const url = new URL(`./${name}`, import.meta.url);
+		return { name, alt, src: url.href, bytes: statSync(url).size };
+	};
+	const JXL = [
+		jxl('sunset_logo.jxl', 'A sunset behind a large X'),
+		jxl('alpha_triangles.jxl', 'Colour gradients cut into triangles, with clear triangles between them')
+	];
 
 	const WAVE_W = 760;
 	const WAVE_H = 140;
@@ -141,7 +152,7 @@
 
 			<div class="card wide">
 				<text class="heading" role="heading" aria-level="2">Files</text>
-				<text class="faint">prompt_for_paths() opens the system picker; onfiledrop takes Finder drops. Images preview through set_image().</text>
+				<text class="faint">prompt_for_paths() opens the system picker; onfiledrop takes Finder drops. Images preview through set_image(), a .jxl through src.</text>
 				<div class="row">
 					<div class="btn primary" role="button" aria-label="Choose files" onclick={choose}><text>Choose files…</text></div>
 					<text class="faint">{picker_note}</text>
@@ -153,7 +164,7 @@
 					<text class="mono">{path}</text>
 				{/each}
 				{#if first_image}
-					<img {@attach (n: ShadowNode) => void (preview = n)} class="preview" objectFit="contain" alt="Preview of the first image" />
+					<img {@attach (n: ShadowNode) => void (preview = n)} class="preview" src={first_jxl ? first_image : undefined} objectFit="contain" alt="Preview of the first image" />
 				{/if}
 			</div>
 
@@ -201,6 +212,19 @@
 					<div class="btn" role="button" aria-label="Next folder" onclick={() => focus_next_within(chips)}><text>▶</text></div>
 				</div>
 				<text class="mono">{`focused: ${focused}`}</text>
+			</div>
+
+			<div class="card">
+				<text class="heading" role="heading" aria-level="2">JPEG XL</text>
+				<text class="faint">import 'gpuix-svelte/jxl' and an img src ending in .jxl decodes through @napi-rs/image</text>
+				<div class="gallery">
+					{#each JXL as image (image.name)}
+						<div class="jxl">
+							<img class={image.name === 'sunset_logo.jxl' ? 'sunset' : 'triangles'} src={image.src} objectFit="contain" alt={image.alt} />
+							<text class="mono">{`${image.name} · ${image.bytes} bytes`}</text>
+						</div>
+					{/each}
+				</div>
 			</div>
 
 			<div class="card">
@@ -269,5 +293,9 @@
 	.struck { text-decoration: line-through; color: var(--muted); }
 	.tag { padding: 2px 8px; border-radius: 6px; background-color: var(--raised); }
 	.avatar { width: 40px; height: 40px; border-radius: 8px; }
+	.gallery { display: flex; flex-direction: row; align-items: flex-end; gap: 32px; }
+	.jxl { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+	.sunset { width: 120px; height: 180px; border-radius: 8px; }
+	.triangles { width: 180px; height: 180px; border-radius: 8px; background-color: var(--accent); }
 	.field { padding: 8px; border-radius: 8px; border-width: 1px; border-color: var(--border-strong); background-color: var(--bg); font-size: 13px; line-height: 18px; }
 </style>

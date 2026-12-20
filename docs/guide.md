@@ -344,6 +344,45 @@ control it. `debug_overlay_stats()` reads the same numbers for a script or a hea
 `reset_debug_overlay_stats()` clears the draw samples (the frame count keeps going). They keep
 recording while the overlay is hidden. A hot reload keeps whatever mode is showing.
 
+## JPEG XL images
+
+GPUI can't decode JPEG XL by itself. To show `.jxl` images, install
+[`@napi-rs/image`](https://image.napi.rs):
+
+```sh
+npm install @napi-rs/image
+```
+
+It isn't installed by default because it's a native addon of 16 to 27 MB, depending on the platform.
+Then import `gpuix-svelte/jxl` once in your entry file, before `render()`:
+
+```ts
+import { render } from 'gpuix-svelte';
+import 'gpuix-svelte/jxl';
+import App from './App.svelte';
+
+render(App);
+```
+
+After that, any `<img>` whose `src` ends in `.jxl` shows the image. The `src` can be a file path, a
+`file:` URL or an http(s) URL, and a query string is fine. Images are decoded in the background, so a
+large photo may take a moment to appear, but it won't freeze the window.
+
+- A new image is blank until it has loaded. When you change the `src` from one `.jxl` to another,
+  the old image stays up until the new one is ready, so it doesn't flash blank in between.
+- Each file is decoded once. Showing it again, or on several `<img>`s at once, reuses the decoded
+  image; up to 256 MB of decoded images are kept for that, and a single image bigger than that is
+  decoded each time it's shown. A file that changes on disk is decoded again.
+- Changing the `src` or removing the element cancels a load that hasn't finished, unless another
+  `<img>` is waiting for the same file.
+- If a file can't be read or decoded, you get a warning in the console and the usual broken-image
+  box.
+- 16-bit and HDR images are converted to 8 bits per channel, without tone mapping. Animated files
+  show a single frame.
+- A standalone build only includes the addon if your app imports `gpuix-svelte/jxl`.
+- In the [DOM build](dom.md) the import does nothing, because browsers that support JPEG XL decode
+  it themselves. The WebAssembly build doesn't support JPEG XL at all.
+
 ## Other scripts and right-to-left text
 
 GPUI shapes text with Core Text on macOS, DirectWrite on Windows and cosmic-text on Linux. Each

@@ -143,6 +143,14 @@ export interface DismissScope {
 	readonly parent: DismissScope | null;
 }
 
+/** Shows an `<img>` whose `src` is in a format native cannot decode, as `gpuix-svelte/jxl` does for JPEG XL. */
+export interface ImageDecoder {
+	/** Whether this `src` is the decoder's; native never sees one that is. */
+	claims(src: string): boolean;
+	/** Rejecting hands native the `src`, which then shows its own failure; `signal` aborts once a later `src` replaces this one or the element goes. */
+	paint(img: ShadowNode, src: string, signal: AbortSignal): Promise<void>;
+}
+
 /** The least the renderer needs from a native: `test/lifecycle.ts` hands in a stub this small. */
 export interface NativeSink {
 	applyBatch(json: string): number[];
