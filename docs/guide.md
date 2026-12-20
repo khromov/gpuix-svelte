@@ -344,6 +344,39 @@ control it. `debug_overlay_stats()` reads the same numbers for a script or a hea
 `reset_debug_overlay_stats()` clears the draw samples (the frame count keeps going). They keep
 recording while the overlay is hidden. A hot reload keeps whatever mode is showing.
 
+## JPEG XL images
+
+GPUI decodes no JPEG XL, so `gpuix-svelte/jxl` does it with [`@napi-rs/image`](https://image.napi.rs),
+a native addon of 16 to 27 MB depending on the platform, which your app installs only if it wants
+this:
+
+```sh
+npm install @napi-rs/image
+```
+
+Then import the module once in your entry, before `render()`:
+
+```ts
+import { render } from 'gpuix-svelte';
+import 'gpuix-svelte/jxl';
+import App from './App.svelte';
+
+render(App);
+```
+
+From then on an `<img>` whose `src` ends in `.jxl` shows the file. The `src` can be a path, a
+`file:` URL or an http(s) URL, in any case and with a query. The file is read and decoded off the
+main thread, so a large one never stalls the window, and painted as `set_image_pixels` would paint
+it; native never sees that `src`.
+
+- While the file decodes, the element is clear, or keeps the JPEG XL image it already showed.
+- A file that can't be read or decoded is logged with `console.warn`, and its `src` goes to
+  native, which shows its usual failure box.
+- 16-bit and HDR images are scaled to 8 bits per channel, without tone mapping.
+- A standalone build carries the addon only when its entry imports `gpuix-svelte/jxl`.
+- In the [DOM build](dom.md) and the WebAssembly one the import does nothing, since the browser
+  decodes JPEG XL itself where it supports it.
+
 ## Other scripts and right-to-left text
 
 GPUI shapes text with Core Text on macOS, DirectWrite on Windows and cosmic-text on Linux. Each

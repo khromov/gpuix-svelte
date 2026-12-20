@@ -1,0 +1,31 @@
+<script lang="ts">
+	let images = $state<(string | null)[]>([]);
+
+	export function show(srcs: (string | null)[]) {
+		images = srcs;
+	}
+
+	export function set(index: number, src: string | null) {
+		images[index] = src;
+	}
+</script>
+
+<div class="row">
+	{#each images as src, i (i)}
+		<img class="tile" {src} testid={`img-${i}`} objectFit="fill" alt="" />
+	{/each}
+</div>
+
+<style>
+	.row {
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 4px;
+		background-color: #ffffff;
+	}
+	.tile {
+		width: 60px;
+		height: 60px;
+	}
+</style>

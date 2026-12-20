@@ -791,6 +791,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   linux-icon.ts  a Linux build's desktop entry and X11 `_NET_WM_ICON` at launch ─ node:fs/net/os/path, stubbed by Bun's browser build
   update.ts    `gpuix-svelte/update` ─ zip.ts is its adm-zip layer, update-web.ts its browser stub
   previous-instance.ts  a relaunched instance's wait for the old one ─ node:fs, stubbed by Bun's browser build
+  jxl.ts       `gpuix-svelte/jxl`: an `<img>`'s `.jxl` src through @napi-rs/image ─ pixels.ts its BGRA conversion, jxl-web.ts its browser and DOM no-op
   screen-reader.ts  VoiceOver detection for the frame loop's pace ─ node:child_process, likewise
   test.ts      headless harness over TestGpuixRenderer ─ `gpuix-svelte/test`
   automation.ts  upstream's App/Locator, launch(), test_app() ─ `gpuix-svelte/automation`
@@ -1102,6 +1103,16 @@ and `vh`/`vw` because a class rule is parsed at compile time and nothing re-reso
 
 **`events.ts`** maps Svelte's lowercased event names (`onmouseenter` → `mouseenter`) onto GPUI's
 camelCase ones through `@gpuix/native/host`'s `EVENT_PROPS`; unknown events are dropped silently.
+
+**JPEG XL** is opt-in (`import 'gpuix-svelte/jxl'`), with `@napi-rs/image` an optional peer rather
+than a dependency, because its addon is 16–27 MB per platform and would land in every install and
+binary; `consume` asserts a consumer doesn't get it. The renderer's part is `set_image_decoder`:
+`apply_prop` hands an `<img>`'s `src` to `decode_src`, which keeps a token per element so a decode
+a later `src` overtook paints nothing, sends `''` when a decoded `src` is removed (native keeps
+uploaded pixels through `null`), and forwards the `src` when a decode rejects, so native shows its
+own failure. `jxl.ts` uploads through `window.ts`'s `set_image_pixels` for the Windows picker
+guard, after a clear 1×1 image on an element with nothing of its own yet, since native draws a "no
+src" box for an empty `<img>` for as long as the decode takes.
 
 ### Shipped components
 
