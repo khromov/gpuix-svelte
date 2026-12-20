@@ -147,8 +147,8 @@ export interface DismissScope {
 export interface ImageDecoder {
 	/** Whether this `src` is the decoder's; native never sees one that is. */
 	claims(src: string): boolean;
-	/** Rejecting hands native the `src`, which then shows its own failure; `current()` turns false once a later `src` replaces this one. */
-	paint(img: ShadowNode, src: string, current: () => boolean): Promise<void>;
+	/** Rejecting hands native the `src`, which then shows its own failure; `signal` aborts once a later `src` replaces this one or the element goes. */
+	paint(img: ShadowNode, src: string, signal: AbortSignal): Promise<void>;
 }
 
 /** The least the renderer needs from a native: `test/lifecycle.ts` hands in a stub this small. */

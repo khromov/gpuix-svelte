@@ -4,43 +4,60 @@
  * (test/jxl/README.md).
  */
 
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { flushSync } from 'svelte';
 import { TestGpuixRenderer } from '@gpuix/native';
 import { Transformer } from '@napi-rs/image';
 import { bounds, check, find_test_id, finish, mount_headless, screenshot, settle, wait, wait_for } from 'gpuix-svelte/test';
 import { to_bgra } from '../src/pixels.ts';
 import Jxl from './Jxl.svelte';
 
-const bgra = (raw: number[] | Uint8Array, type: number, count: number) => Array.from(to_bgra(Uint8Array.from(raw), type, count));
+const bgra = async (raw: number[] | Uint8Array, type: number, count: number) => Array.from(await to_bgra(Uint8Array.from(raw), type, count));
 const bytes_of = (samples: ArrayLike<number>, Wide: Uint16ArrayConstructor | Float32ArrayConstructor) =>
 	new Uint8Array(Wide.from(samples).buffer);
-const thrown = (call: () => unknown) => {
+const rejected = async (promise: Promise<unknown>) => {
 	try {
-		call();
+		await promise;
 		return null;
 	} catch (error) {
-		return (error as Error).message;
+		return error instanceof Error && error.name === 'AbortError' ? 'aborted' : (error as Error).message;
 	}
 };
+/** A pause with no pump, so nothing commits: the gap between a timer's update and the next frame. */
+const idle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-check('8-bit grey with alpha spreads the grey over blue, green and red', bgra([10, 200, 30, 0], 1, 2), [10, 10, 10, 200, 30, 30, 30, 0]);
-check('16-bit samples round to the nearest 8-bit step, not down', bgra(bytes_of([65535, 16349, 0], Uint16Array), 6, 1), [0, 64, 255, 255]);
-check('16-bit grey with alpha', bgra(bytes_of([2570, 65535, 0, 0], Uint16Array), 5, 2), [10, 10, 10, 255, 0, 0, 0, 0]);
-check('float samples clamp to 0–255 instead of wrapping', bgra(bytes_of([1.5, 0.5, -0.2, 1], Float32Array), 9, 1), [0, 128, 255, 255]);
-check('float RGB is opaque', bgra(bytes_of([0.25, 0, 1], Float32Array), 8, 1), [255, 0, 64, 255]);
+check('8-bit grey with alpha spreads the grey over blue, green and red', await bgra([10, 200, 30, 0], 1, 2), [10, 10, 10, 200, 30, 30, 30, 0]);
+check('16-bit samples round to the nearest 8-bit step, not down', await bgra(bytes_of([65535, 16349, 0], Uint16Array), 6, 1), [0, 64, 255, 255]);
+check('16-bit grey with alpha', await bgra(bytes_of([2570, 65535, 0, 0], Uint16Array), 5, 2), [10, 10, 10, 255, 0, 0, 0, 0]);
+check('float samples clamp to 0–255 instead of wrapping', await bgra(bytes_of([1.5, 0.5, -0.2, 1], Float32Array), 9, 1), [0, 128, 255, 255]);
+check('float RGB is opaque', await bgra(bytes_of([0.25, 0, 1], Float32Array), 8, 1), [255, 0, 64, 255]);
 const unaligned = new Uint8Array(7);
 unaligned.set(bytes_of([65535, 0, 32896], Uint16Array), 1);
-check('samples at an odd offset are copied before a wide view reads them', Array.from(to_bgra(unaligned.subarray(1), 6, 1)), [128, 0, 255, 255]);
+check('samples at an odd offset are copied before a wide view reads them', Array.from(await to_bgra(unaligned.subarray(1), 6, 1)), [128, 0, 255, 255]);
 check(
-	'an unknown colour type and a short buffer throw rather than paint garbage',
-	[thrown(() => to_bgra(new Uint8Array(4), 10, 1)), thrown(() => to_bgra(new Uint8Array(5), 2, 2))],
-	['unknown colour type 10', '5 samples for 2 pixels of 3 channels']
+	'an unknown colour type, a short buffer and a stray byte reject rather than paint garbage',
+	await Promise.all([rejected(to_bgra(new Uint8Array(4), 10, 1)), rejected(to_bgra(new Uint8Array(5), 2, 2)), rejected(to_bgra(new Uint8Array(7), 6, 1))]),
+	['unknown colour type 10', '2 pixels need 6 bytes, not 5', '1 pixels need 6 bytes, not 7']
 );
+const large = 600_000;
+const ramp = Uint8Array.from({ length: large }, (_, i) => i & 255);
+let turned = false;
+setImmediate(() => (turned = true));
+const converted = await to_bgra(ramp, 0, large);
+check(
+	'a large image converts in slices that let the event loop run between them, to its last pixel',
+	[turned, Array.from(converted.subarray(-4))],
+	[true, [(large - 1) & 255, (large - 1) & 255, (large - 1) & 255, 255]]
+);
+const stop = new AbortController();
+const stopped = to_bgra(ramp, 0, large, stop.signal);
+stop.abort();
+check('and an abort ends the conversion at the next slice', await rejected(stopped), 'aborted');
 
 const fixture = (name: string) => fileURLToPath(new URL(`./jxl/${name}.jxl`, import.meta.url));
 const SUNSET = fixture('sunset_logo');
@@ -79,15 +96,23 @@ const warnings: string[] = [];
 console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
 
 const served = readFileSync(GRAY);
+/** Requests for `/hold-*.jxl` get no answer, so a test decides when their decode could finish; each records whether the client hung up. */
+const held = new Map<string, { response: ServerResponse; closed: boolean }>();
 const server = createServer((request, response) => {
-	if (request.url?.startsWith('/grayscale.JXL')) response.end(served);
-	else response.writeHead(404).end();
+	const path = request.url?.split('?')[0] ?? '';
+	if (path === '/grayscale.JXL') response.end(served);
+	else if (path.startsWith('/hold-')) {
+		const entry = { response, closed: false };
+		held.set(path, entry);
+		response.on('close', () => (entry.closed = !response.writableEnded));
+	} else response.writeHead(404).end();
 });
 await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-const HTTP = `http://127.0.0.1:${(server.address() as AddressInfo).port}/grayscale.JXL?v=2`;
+const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const HTTP = `${origin}/grayscale.JXL?v=2`;
 
-const { component } = mount_headless(Jxl, { width: 520, height: 200 });
-const app = component as unknown as { show(srcs: (string | null)[]): void; set(index: number, src: string | null): void };
+const { component, native } = mount_headless(Jxl, { width: 520, height: 200 });
+const app = component as unknown as { show(srcs: (string | null)[]): void; set(index: number, src: string | null): void; truncate(length: number): void };
 const id = (index: number) => find_test_id(`img-${index}`)!.id;
 const of = (index: number) => uploads.filter((u) => u.id === id(index));
 const last = (index: number) => of(index).at(-1);
@@ -108,14 +133,21 @@ check('without gpuix-svelte/jxl, a .jxl src goes to native as it is', [srcs.get(
 await import('gpuix-svelte/jxl');
 app.show([SUNSET, SUNSET, ALPHA, GRAY, TRAFFIC, SPLINE, PQ, BROKEN, MISSING, SUNSET, PNG, pathToFileURL(SPLINE).href, HTTP]);
 settle();
+const clear = srcs.get(id(1))?.[0] as string;
+const placeholder = new Transformer(Buffer.from(clear.replace(/^data:image\/png;base64,/, ''), 'base64'));
+const { width: clear_width, height: clear_height } = await placeholder.metadata();
 check(
-	'each new <img> gets a clear 1×1 image at once, so native never draws its "no src" box while the file decodes',
-	[1, 2, 3, 4, 5, 6].map((i) => [of(i)[0]?.width, of(i)[0]?.height, of(i)[0]?.format]),
-	Array(6).fill([1, 1, 'bgra'])
+	'each new <img> gets the same clear 1×1 PNG as its src at once, never native\'s "no src" box, and never its .jxl src',
+	[[1, 2, 3, 4, 5, 6].map((i) => srcs.get(id(i))), clear_width, clear_height, Array.from(await placeholder.rawPixels()).at(-1)],
+	[Array(6).fill([clear]), 1, 1, 0]
 );
 
 await Promise.all([shown(1, 924, 1386), shown(2, 1024, 1024), shown(3, 200, 200), shown(4, 50, 80), shown(5, 32, 32), shown(6, 1088, 64)]);
-check('native never sees a decoded .jxl src', [1, 2, 3, 4, 5, 6].map((i) => srcs.get(id(i)) ?? null), Array(6).fill(null));
+check(
+	"the decoded pixels go up once, as BGRA at the file's own size",
+	[1, 2, 3, 4, 5, 6].map((i) => of(i).map((u) => u.format)),
+	Array(6).fill(['bgra'])
+);
 
 const sunset = last(1);
 check(
@@ -142,28 +174,33 @@ check(
 );
 check('8-bit RGBA: the traffic light has a red lamp on a grey body', [pixel(last(4), 30, 22), pixel(last(4), 30, 60)], [[236, 24, 24, 255], [118, 118, 118, 255]]);
 check('8-bit RGB: the spline is brighter than the frame around it', [pixel(last(5), 16, 16), pixel(last(5), 0, 0)], [[0, 191, 191, 255], [0, 19, 19, 255]]);
-const ramp = [0, 136, 272, 408, 544, 680, 816, 952, 1087].map((x) => pixel(last(6), x, 32)[0]);
-check('16-bit grey ramps from black to white, left to right', [ramp[0], ramp.at(-1), ramp.every((v, k) => k === 0 || v > ramp[k - 1])], [5, 254, true]);
+const gradient = [0, 136, 272, 408, 544, 680, 816, 952, 1087].map((x) => pixel(last(6), x, 32)[0]);
+check('16-bit grey ramps from black to white, left to right', [gradient[0], gradient.at(-1), gradient.every((v, k) => k === 0 || v > gradient[k - 1])], [5, 254, true]);
 
-const shot = new Transformer(readFileSync(screenshot(join(tmpdir(), `gpuix-svelte-jxl-${process.pid}.png`))));
-const window_width = (await shot.metadata()).width;
-const painted = await shot.rawPixels();
-const at = (index: number, x: number, y: number) => {
-	const box = bounds(id(index))!;
-	const p = ((Math.round(box.y) + y) * window_width + Math.round(box.x) + x) * 4;
-	return [painted[p], painted[p + 1], painted[p + 2]];
-};
+/** What the window painted, sampled at a point inside an element's box. */
+async function capture() {
+	const shot = new Transformer(readFileSync(screenshot(join(tmpdir(), `gpuix-svelte-jxl-${process.pid}.png`))));
+	const shot_width = (await shot.metadata()).width;
+	const scale = shot_width / native.getWindowSize().width;
+	const painted = await shot.rawPixels();
+	return (index: number, x: number, y: number) => {
+		const box = bounds(id(index))!;
+		const p = (Math.round((box.y + y) * scale) * shot_width + Math.round((box.x + x) * scale)) * 4;
+		return [painted[p], painted[p + 1], painted[p + 2]];
+	};
+}
+const at = await capture();
 check(
 	'native paints them: the grey body, the white row through the clear corner, and the opaque corner',
 	[near(at(4, 30, 30), [118, 118, 118], 6), near(at(2, 5, 3), [255, 255, 255], 6), near(at(2, 55, 3), pixel(alpha, 938, 51).slice(0, 3), 24)],
 	[true, true, true]
 );
 
-await wait_for(() => srcs.has(id(7)) && srcs.has(id(8)), { timeout: 5000, label: 'the failed files reaching native' });
+await wait_for(() => srcs.get(id(7))?.length === 2 && srcs.get(id(8))?.length === 2, { timeout: 5000, label: 'the failed files reaching native' });
 check(
 	'a file that fails to decode, or is missing, goes to native after all, which shows its own load failure',
-	[srcs.get(id(7)), srcs.get(id(8))],
-	[[BROKEN], [MISSING]]
+	[srcs.get(id(7)), srcs.get(id(8)), of(7).length + of(8).length],
+	[[clear, BROKEN], [clear, MISSING], 0]
 );
 check(
 	'and each failure is warned about, naming the file',
@@ -174,8 +211,8 @@ check(
 await Promise.all([shown(9, 924, 1386), shown(11, 32, 32), shown(12, 200, 200)]);
 check(
 	'a file: URL, and an http URL with a query and an upper-case extension, decode too',
-	[srcs.get(id(11)) ?? null, srcs.get(id(12)) ?? null, pixel(last(12), 100, 100)],
-	[null, null, pixel(last(3), 100, 100)]
+	[srcs.get(id(11)), srcs.get(id(12)), pixel(last(12), 100, 100)],
+	[[clear], [clear], pixel(last(3), 100, 100)]
 );
 
 const before = of(2).length;
@@ -183,19 +220,47 @@ app.set(2, TRAFFIC);
 await shown(2, 50, 80);
 check(
 	'a new .jxl src on an <img> already showing a decode leaves that picture up until its own is ready',
-	of(2).slice(before).map((u) => `${u.width}×${u.height}`),
-	['50×80']
+	[srcs.get(id(2)), of(2).slice(before).map((u) => `${u.width}×${u.height}`)],
+	[[clear], ['50×80']]
 );
 
-// The slow file, then the fast one, so the slow decode lands last; img-5 decodes the slow file alongside, to show when it has.
-app.set(3, SUNSET);
-app.set(5, SUNSET);
+app.set(3, `${origin}/hold-a.jxl`);
 settle();
+await wait_for(() => held.has('/hold-a.jxl'), { label: 'the held request' });
 app.set(3, TRAFFIC);
 settle();
-await Promise.all([shown(3, 50, 80), shown(5, 924, 1386)]);
-await wait(200);
-check('a decode that a later src overtook paints nothing when it lands', [last(3)?.width, of(3).some((u) => u.width === 924)], [50, false]);
+await Promise.all([shown(3, 50, 80), wait_for(() => held.get('/hold-a.jxl')?.closed, { label: 'the held request to be dropped' })]);
+check('a later src aborts the download it replaced', [held.get('/hold-a.jxl')?.closed, last(3)?.width], [true, 50]);
+
+app.set(13, `${origin}/hold-b.jxl`);
+settle();
+await wait_for(() => held.has('/hold-b.jxl'), { label: 'the second held request' });
+const pending = await capture();
+check(
+	'while the download is held the <img> paints clear, over the white row, where a failed one paints native\'s box',
+	[near(pending(13, 30, 3), [255, 255, 255], 6), near(pending(7, 30, 3), [255, 255, 255], 6)],
+	[true, false]
+);
+app.truncate(13);
+settle();
+await wait_for(() => held.get('/hold-b.jxl')?.closed, { label: 'the request of a removed <img> to be dropped' });
+check('removing the <img> aborts its download too', held.get('/hold-b.jxl')?.closed, true);
+
+// Each decode lands while the batch is still queued, so its upload waits for the commit, which the PNG src reaches first.
+app.set(13, SPLINE);
+app.set(14, SPLINE);
+app.set(15, MISSING);
+flushSync();
+await idle(300);
+app.set(13, PNG);
+flushSync();
+settle();
+check(
+	'an upload that waited for the commit is dropped once a later src got there first, while the one beside it lands',
+	[srcs.get(id(13)), of(13).length, of(14).map((u) => `${u.width}×${u.height}`)],
+	[[clear, PNG], 0, ['32×32']]
+);
+check('and a decode that fails before that commit still leaves native its own failure, after the clear image', [srcs.get(id(15)), of(15).length], [[clear, MISSING], 0]);
 
 app.set(4, null);
 app.set(10, null);
@@ -203,8 +268,13 @@ settle();
 check(
 	'removing a decoded src empties native, which keeps uploaded pixels through a null one, while any other src passes through',
 	[srcs.get(id(4)), srcs.get(id(10))],
-	[[''], [PNG, null]]
+	[[clear, ''], [PNG, null]]
 );
+app.set(4, SPLINE);
+settle();
+await shown(4, 32, 32);
+check('and a .jxl src after that starts clear again rather than on native\'s "no src" box', srcs.get(id(4)), [clear, '', clear]);
 
+for (const { response } of held.values()) response.destroy();
 server.close();
-finish('jxl', 23);
+finish('jxl', 30);

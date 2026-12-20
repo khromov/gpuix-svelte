@@ -8,6 +8,10 @@
 	export function set(index: number, src: string | null) {
 		images[index] = src;
 	}
+
+	export function truncate(length: number) {
+		images = images.slice(0, length);
+	}
 </script>
 
 <div class="row">

@@ -607,29 +607,42 @@ function normalize_prop(name: string, value: unknown) {
 	return null;
 }
 
+/** A clear 1×1 PNG for a decoding `<img>` to show, as native draws a "no src" box for an empty one; a batch op, so it can't land after a later `src`. */
+const CLEAR_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
+
 let image_decoder: ImageDecoder | null = null;
-/** Each `<img>`'s latest claimed `src`, so a decode that a later `src` overtook paints nothing. */
-const decoding = new WeakMap<ShadowNode, object>();
+/** Each `<img>` whose latest `src` the decoder took: the native node it was taken on, and its decode's abort. */
+const decoding = new WeakMap<ShadowNode, { id: number | null; abort: AbortController }>();
 
 export function set_image_decoder(decoder: ImageDecoder | null) {
 	image_decoder = decoder;
 }
 
+/** True when the element's latest `src` was the decoder's. */
+function drop_decode(el: ShadowNode) {
+	decoding.get(el)?.abort.abort();
+	return decoding.delete(el);
+}
+
 /** True when the decoder took `src`, which native then never sees. */
 function decode_src(el: ShadowNode, value: unknown) {
 	if (image_decoder === null) return false;
+	const before = decoding.get(el);
 	if (typeof value !== 'string' || !image_decoder.claims(value)) {
 		// Native keeps uploaded pixels through a null `src`, so a removed one would leave the decoded image up.
-		if (!decoding.delete(el) || value != null || el.nativeId === null) return false;
+		if (!drop_decode(el) || value != null || el.nativeId === null) return false;
 		emit(['setCustomProp', el.nativeId, 'src', '']);
 		return true;
 	}
-	const token = {};
-	decoding.set(el, token);
+	drop_decode(el);
+	const abort = new AbortController();
+	decoding.set(el, { id: el.nativeId, abort });
 	if (el.nativeId === null) return true;
-	const current = () => decoding.get(el) === token;
-	image_decoder.paint(el, value, current).catch((error: unknown) => {
-		if (!current()) return;
+	// What an earlier decoded `src` put on this native node stays up until this one's pixels land.
+	if (before?.id !== el.nativeId) emit(['setCustomProp', el.nativeId, 'src', CLEAR_IMAGE]);
+	const { signal } = abort;
+	image_decoder.paint(el, value, signal).catch((error: unknown) => {
+		if (signal.aborted) return;
 		decoding.delete(el);
 		console.warn(`[gpuix-svelte] could not decode <img src="${value}">: ${error_text(error)}`);
 		if (el.nativeId !== null) emit(['setCustomProp', el.nativeId, 'src', value]);
@@ -1222,6 +1235,7 @@ export function commit() {
 			n.vars = null;
 			if (n.name === 'svg') inheriting_svgs.delete(n);
 			if (n.uses_media) media_nodes.delete(n);
+			if (n.name === 'img') drop_decode(n);
 			if (n === focused_input) focused_input = null;
 			portals.delete(n);
 		}

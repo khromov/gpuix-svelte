@@ -1106,13 +1106,18 @@ camelCase ones through `@gpuix/native/host`'s `EVENT_PROPS`; unknown events are 
 
 **JPEG XL** is opt-in (`import 'gpuix-svelte/jxl'`), with `@napi-rs/image` an optional peer rather
 than a dependency, because its addon is 16–27 MB per platform and would land in every install and
-binary; `consume` asserts a consumer doesn't get it. The renderer's part is `set_image_decoder`:
-`apply_prop` hands an `<img>`'s `src` to `decode_src`, which keeps a token per element so a decode
-a later `src` overtook paints nothing, sends `''` when a decoded `src` is removed (native keeps
-uploaded pixels through `null`), and forwards the `src` when a decode rejects, so native shows its
+binary; `consume` asserts a consumer doesn't get it. Its napi-rs loader is the kind that blocks
+`trim`, and no CI job compiles an app that imports it. The renderer's part is `set_image_decoder`:
+`apply_prop` hands an `<img>`'s `src` to `decode_src`, which gives each claim an
+`AbortController` (aborted by the next `src` and by the commit's purge) and records the native node
+it was made on. A claim on a node that shows no earlier claim's output first sets `src` to a clear
+1×1 PNG `data:` URL, because native draws a "no src" box for an empty `<img>`; that is a batch op,
+not an upload, so it can't land after a later `src`. Removing a decoded `src` sends `''` (native
+keeps uploaded pixels through `null`) and a rejected decode forwards the `src`, so native shows its
 own failure. `jxl.ts` uploads through `window.ts`'s `set_image_pixels` for the Windows picker
-guard, after a clear 1×1 image on an element with nothing of its own yet, since native draws a "no
-src" box for an empty `<img>` for as long as the decode takes.
+guard, on a target whose `nativeId` reads null once the signal aborted, since that upload can wait
+for a commit or a dialog. `pixels.ts` converts a slice at a time between event-loop turns: about
+5 ms of main thread per megapixel would otherwise freeze the window on a large photo.
 
 ### Shipped components
 
