@@ -791,7 +791,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   linux-icon.ts  a Linux build's desktop entry and X11 `_NET_WM_ICON` at launch ─ node:fs/net/os/path, stubbed by Bun's browser build
   update.ts    `gpuix-svelte/update` ─ zip.ts is its adm-zip layer, update-web.ts its browser stub
   previous-instance.ts  a relaunched instance's wait for the old one ─ node:fs, stubbed by Bun's browser build
-  jxl.ts       `gpuix-svelte/jxl`: an `<img>`'s `.jxl` src through @napi-rs/image ─ pixels.ts its BGRA conversion, jxl-web.ts its browser and DOM no-op
+  jxl.ts       `gpuix-svelte/jxl`: an `<img>`'s `.jxl` src through @napi-rs/image ─ pixels.ts its BGRA conversion, shared-cache.ts its decode-once cache, jxl-web.ts its browser and DOM no-op
   screen-reader.ts  VoiceOver detection for the frame loop's pace ─ node:child_process, likewise
   test.ts      headless harness over TestGpuixRenderer ─ `gpuix-svelte/test`
   automation.ts  upstream's App/Locator, launch(), test_app() ─ `gpuix-svelte/automation`
@@ -1117,7 +1117,14 @@ keeps uploaded pixels through `null`) and a rejected decode forwards the `src`, 
 own failure. `jxl.ts` uploads through `window.ts`'s `set_image_pixels` for the Windows picker
 guard, on a target whose `nativeId` reads null once the signal aborted, since that upload can wait
 for a commit or a dialog. `pixels.ts` converts a slice at a time between event-loop turns: about
-5 ms of main thread per megapixel would otherwise freeze the window on a large photo.
+5 ms of main thread per megapixel would otherwise freeze the window on a large photo. Decodes go
+through `shared_cache` (`src/shared-cache.ts`), so a file is decoded once however many elements
+show it or how often one is shown again: one run per key in flight, shared by every claim waiting on
+it and aborted only when none is, and results kept up to 256 MB, least recently used first. A local
+file's key carries its mtime and size, so an edited file decodes again. Keeping BGRA rather than
+going through `bmp()` and `setImage` is deliberate: native decodes `setImage` bytes in one blocking
+call (62–74 ms for 11 MP), every time an image is shown, where re-uploading cached pixels costs a
+16 ms copy.
 
 ### Shipped components
 

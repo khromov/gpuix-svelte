@@ -5,7 +5,7 @@
  */
 
 import { createServer, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import { TestGpuixRenderer } from '@gpuix/native';
 import { Transformer } from '@napi-rs/image';
 import { bounds, check, find_test_id, finish, mount_headless, screenshot, settle, wait, wait_for } from 'gpuix-svelte/test';
 import { to_bgra } from '../src/pixels.ts';
+import { shared_cache } from '../src/shared-cache.ts';
 import Jxl from './Jxl.svelte';
 
 const bgra = async (raw: number[] | Uint8Array, type: number, count: number) => Array.from(await to_bgra(Uint8Array.from(raw), type, count));
@@ -59,6 +60,56 @@ const stopped = to_bgra(ramp, 0, large, stop.signal);
 stop.abort();
 check('and an abort ends the conversion at the next slice', await rejected(stopped), 'aborted');
 
+const later = <T>() => {
+	let resolve!: (value: T) => void;
+	let reject!: (error: Error) => void;
+	const promise = new Promise<T>((yes, no) => ((resolve = yes), (reject = no)));
+	return { promise, resolve, reject };
+};
+const live = () => new AbortController().signal;
+const cache = shared_cache<number>(10, () => 4);
+let runs = 0;
+const signals: AbortSignal[] = [];
+const run = (value: Promise<number> | number) => (signal: AbortSignal) => (runs++, signals.push(signal), Promise.resolve(value));
+
+const first = later<number>();
+const both = Promise.all([cache('a', run(first.promise), live()), cache('a', run(first.promise), live())]);
+first.resolve(1);
+check('callers asking for one key at once share one run', [await both, runs], [[1, 1], 1]);
+check('and the kept result comes back without running again', [await cache('a', run(9), live()), runs], [1, 1]);
+
+const second = later<number>();
+const leaving = new AbortController();
+const left = rejected(cache('b', run(second.promise), leaving.signal));
+const staying = cache('b', run(second.promise), live());
+leaving.abort();
+second.resolve(2);
+check('one caller moving on leaves the run going for the other', [await left, await staying, signals[1].aborted, runs], ['aborted', 2, false, 2]);
+
+const third = later<number>();
+const alone = new AbortController();
+const abandoned = rejected(cache('c', run(third.promise), alone.signal));
+alone.abort();
+const gone = await abandoned;
+const fresh = await cache('c', run(3), live());
+check('once nobody waits the run is aborted, and the next caller starts afresh', [gone, signals[2].aborted, fresh, runs], ['aborted', true, 3, 4]);
+third.resolve(0);
+await third.promise;
+check('and the abandoned run finishing late never replaces that newer result', [await cache('c', run(9), live()), runs], [3, 4]);
+
+const failing = later<number>();
+const failed = rejected(cache('d', run(failing.promise), live()));
+failing.reject(new Error('broken'));
+check('a failure is not kept, so the next caller tries again', [await failed, await cache('d', run(4), live()), runs], ['broken', 4, 6]);
+
+const lru = shared_cache<string>(10, () => 4);
+let lru_runs = 0;
+const value = (v: string) => async () => (lru_runs++, v);
+for (const key of ['x', 'y', 'x', 'z']) await lru(key, value(key), live());
+const after_x = (await lru('x', value('x'), live()), lru_runs);
+const after_y = (await lru('y', value('y'), live()), lru_runs);
+check('past the budget the least recently used result goes first: y, not the x read after it', [after_x, after_y], [3, 4]);
+
 const fixture = (name: string) => fileURLToPath(new URL(`./jxl/${name}.jxl`, import.meta.url));
 const SUNSET = fixture('sunset_logo');
 const ALPHA = fixture('alpha_triangles');
@@ -96,10 +147,12 @@ const warnings: string[] = [];
 console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
 
 const served = readFileSync(GRAY);
+const requests = new Map<string, number>();
 /** Requests for `/hold-*.jxl` get no answer, so a test decides when their decode could finish; each records whether the client hung up. */
 const held = new Map<string, { response: ServerResponse; closed: boolean }>();
 const server = createServer((request, response) => {
 	const path = request.url?.split('?')[0] ?? '';
+	requests.set(path, (requests.get(path) ?? 0) + 1);
 	if (path === '/grayscale.JXL') response.end(served);
 	else if (path.startsWith('/hold-')) {
 		const entry = { response, closed: false };
@@ -112,7 +165,12 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const HTTP = `${origin}/grayscale.JXL?v=2`;
 
 const { component, native } = mount_headless(Jxl, { width: 520, height: 200 });
-const app = component as unknown as { show(srcs: (string | null)[]): void; set(index: number, src: string | null): void; truncate(length: number): void };
+const app = component as unknown as {
+	show(srcs: (string | null)[]): void;
+	set(index: number, src: string | null): void;
+	truncate(length: number): void;
+	rerender(): void;
+};
 const id = (index: number) => find_test_id(`img-${index}`)!.id;
 const of = (index: number) => uploads.filter((u) => u.id === id(index));
 const last = (index: number) => of(index).at(-1);
@@ -275,6 +333,65 @@ settle();
 await shown(4, 32, 32);
 check('and a .jxl src after that starts clear again rather than on native\'s "no src" box', srcs.get(id(4)), [clear, '', clear]);
 
+let decodes = 0;
+const raw_pixels = Transformer.prototype.rawPixels;
+Transformer.prototype.rawPixels = function (signal) {
+	decodes++;
+	return raw_pixels.call(this, signal);
+};
+
+let count = decodes;
+const uploaded = uploads.length;
+for (let i = 0; i < 30; i++) {
+	app.rerender();
+	settle();
+}
+await wait(100);
+check('re-rendering every <img> 30 times neither decodes nor uploads anything again', [decodes - count, uploads.length - uploaded], [0, 0]);
+
+const copy = join(tmpdir(), `gpuix-svelte-jxl-${process.pid}.jxl`);
+writeFileSync(copy, readFileSync(TRAFFIC));
+count = decodes;
+app.set(16, copy);
+app.set(17, copy);
+app.set(18, copy);
+settle();
+await Promise.all([shown(16, 50, 80), shown(17, 50, 80), shown(18, 50, 80)]);
+check('three <img>s showing one new file decode it once', decodes - count, 1);
+
+count = decodes;
+app.truncate(16);
+settle();
+app.set(16, copy);
+settle();
+await shown(16, 50, 80);
+check('an <img> shown again reuses the decoded pixels', [decodes - count, of(16).length], [0, 1]);
+
+writeFileSync(copy, readFileSync(SPLINE));
+count = decodes;
+app.truncate(16);
+settle();
+app.set(16, copy);
+settle();
+await shown(16, 32, 32);
+check('a file changed on disk decodes again', decodes - count, 1);
+
+app.set(17, `${origin}/hold-c.jxl`);
+app.set(18, `${origin}/hold-c.jxl`);
+settle();
+await wait_for(() => held.has('/hold-c.jxl'), { label: 'the shared held request' });
+app.set(17, TRAFFIC);
+settle();
+await wait(100);
+const kept_open = held.get('/hold-c.jxl')?.closed === false;
+held.get('/hold-c.jxl')!.response.end(served);
+await shown(18, 200, 200);
+check(
+	'two <img>s waiting on one download share it, and it keeps going when one of them moves on',
+	[requests.get('/hold-c.jxl'), kept_open],
+	[1, true]
+);
+
 for (const { response } of held.values()) response.destroy();
 server.close();
-finish('jxl', 30);
+finish('jxl', 42);
