@@ -5,7 +5,7 @@
  */
 
 import { define_root_vars, define_styles } from './renderer.ts';
-import { parse_css_text } from './style.ts';
+import { parse_css_text, resolve_background } from './style.ts';
 import type { TailwindOptions, TailwindSheet } from './tailwind.ts';
 import type { GpuiStyle } from './types.ts';
 
@@ -34,7 +34,7 @@ export function use_tailwind(sheet: TailwindSheet) {
  * Call it after `use_tailwind()`, which declares the variables it reads.
  */
 export function root_style(sheet: TailwindSheet): GpuiStyle {
-	return { display: 'flex', width: '100%', height: '100%', position: 'relative', ...parse_css_text(sheet.root_style) };
+	return resolve_background({ display: 'flex', width: '100%', height: '100%', position: 'relative', ...parse_css_text(sheet.root_style) });
 }
 
 export function flatten(_css: string): TailwindSheet {

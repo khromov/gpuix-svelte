@@ -6,7 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
-import { evaluate_math, fade_color_mix, has_math, parse_box_shadow, parse_linear_gradient } from './css-values.ts';
+import { evaluate_math, fade_color_mix, has_math, parse_box_shadow, parse_linear_gradient, split_top } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -120,7 +120,7 @@ const BOOLEAN = set_of<Only<boolean>>()(['keyboardFocusDim']);
 const RATIO = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*\/\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)))?$/;
 
 /** GPUI paints a thumb and no track, so only the first colour of `scrollbar-color: thumb track` applies. */
-const FIRST_COLOR = /^(?:[^\s(]+\([^)]*\)|\S+)/;
+const first_color = (value: string) => split_top(value, ' ')[0] ?? value;
 
 /** GPUI takes one family and matches its name exactly, so a list or a quoted name would match no font. */
 const FIRST_FAMILY =
@@ -185,7 +185,7 @@ const BOX: Record<string, string[] | undefined> = {
  * GPUI reads a longhand over its shorthand whatever the order, so a later
  * `padding: 20px` has to clear the longhands an earlier `padding: 12px 24px` left.
  */
-const SUPERSEDES: Record<string, string[] | undefined> = { ...BOX, gap: ['rowGap', 'columnGap'], background: ['backgroundColor'] };
+const SUPERSEDES: Record<string, string[] | undefined> = { ...BOX, gap: ['rowGap', 'columnGap'] };
 
 function put(out: GpuiStyle, key: string, value: GpuiStyle[string]) {
 	const longhands = SUPERSEDES[key];
@@ -404,6 +404,9 @@ function accepts(key: string, value: StyleValue) {
 	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
 }
 
+/** What no variable can make paintable: `bg-radial` holds its stops in one, but not its function. */
+const UNPAINTED = /(?<![\w-])(?:radial-gradient|conic-gradient|repeating-[\w-]*gradient|url)\(/i;
+
 /** Set while `supports_declaration` parses, which only wants to know whether anything was dropped. */
 let probing = false;
 let probe_dropped = false;
@@ -425,8 +428,8 @@ function drop(key: string, message: string) {
  */
 export function supports_declaration(property: string, value: string): boolean {
 	const key = camel(property);
-	if (!REACHABLE.has(key)) return false;
-	if (value.includes('var(')) return true;
+	if (!REACHABLE.has(key) || value.trim() === '') return false;
+	if (value.includes('var(')) return !UNPAINTED.test(value);
 	if (KEYWORDS[key] && !KEYWORDS[key].has(value)) return false;
 	probing = true;
 	probe_dropped = false;
@@ -438,7 +441,10 @@ export function supports_declaration(property: string, value: string): boolean {
 	}
 }
 
-/** The two struct-valued keys CSS text can reach: a shadow list, and a gradient on `background`. */
+/**
+ * The struct-valued keys CSS text can reach: a shadow list, and a background image, which cascades apart from the
+ * colour (`none` included, so it can take away another rule's gradient) until `resolve_background` makes them one fill.
+ */
 function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 	if (key === 'boxShadow') {
 		const shadows = parse_box_shadow(value);
@@ -446,23 +452,45 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
 		else put(out, key, shadows);
 		return true;
 	}
-	if ((key === 'background' || key === 'backgroundImage') && /gradient\(/i.test(value)) {
+	if (key !== 'background' && key !== 'backgroundImage') return false;
+	// The shorthand resets whichever of colour and image it doesn't name.
+	const shorthand = key === 'background';
+	if (/gradient\(/i.test(value)) {
 		const gradient = parse_linear_gradient(value);
 		if (gradient === null) {
 			drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
 			return true;
 		}
-		const { dropped_stops, ...background } = gradient;
+		const { dropped_stops, ...image } = gradient;
 		if (dropped_stops > 0) warn_once(`${key}:stops`, `GPUI paints a gradient's first and last stops only, so \`${value}\` lost ${dropped_stops}`);
-		put(out, 'background', background);
-		return true;
-	}
-	if (key === 'backgroundImage') {
-		if (value.trim().toLowerCase() !== 'none') drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
-		else if (typeof out.background === 'object' && out.background !== null) delete out.background;
-		return true;
-	}
-	return false;
+		put(out, 'backgroundImage', image);
+		if (shorthand) put(out, 'backgroundColor', 'transparent');
+	} else if (value.trim().toLowerCase() === 'none') {
+		put(out, 'backgroundImage', 'none');
+		if (shorthand) put(out, 'backgroundColor', 'transparent');
+	} else if (shorthand && typeof coerce(value) === 'string') {
+		put(out, 'backgroundColor', value);
+		put(out, 'backgroundImage', 'none');
+	} else drop(key, `dropped unsupported style value \`${key}: ${value}\`${shorthand ? '' : ' — GPUI paints a linear-gradient() only'}`);
+	return true;
+}
+
+/**
+ * Native paints one fill, from `backgroundColor` before `background`, so a gradient takes the place of the colour
+ * under it. A pseudo style (with `base`) that names either repeats the fill it ends up with, since it replaces the
+ * base one whole: `hover:bg-none` over a gradient shows the colour again.
+ */
+export function resolve_background(style: GpuiStyle, base?: GpuiStyle): GpuiStyle {
+	const touched = 'backgroundImage' in style || 'backgroundColor' in style;
+	const image = 'backgroundImage' in style ? style.backgroundImage : base?.backgroundImage;
+	const color = 'backgroundColor' in style ? style.backgroundColor : base?.backgroundColor;
+	delete style.backgroundImage;
+	if (!touched) return style;
+	if (typeof image === 'object' && image !== null) {
+		style.background = image;
+		delete style.backgroundColor;
+	} else if (base) style.backgroundColor = color ?? 'transparent';
+	return style;
 }
 
 /**
@@ -472,11 +500,16 @@ function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
  */
 function assign(out: GpuiStyle, key: string, value: string) {
 	if (assign_struct(out, key, value)) return;
+	// GPUI's basis is `auto` unless one is set, so leaving the key out is how `flex: none` undoes an earlier `flex: 1`.
+	if (key === 'flexBasis' && (value === 'auto' || value === 'content')) {
+		put(out, key, undefined);
+		return;
+	}
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
 		const ratio = RATIO.exec(value);
 		coerced = ratio ? parseFloat(ratio[1]) / (ratio[2] ? parseFloat(ratio[2]) : 1) : value;
-	} else if (key === 'scrollbarColor') coerced = FIRST_COLOR.exec(value)?.[0] ?? value;
+	} else if (key === 'scrollbarColor') coerced = first_color(value);
 	else if (key === 'fontFamily') coerced = first_family(value) ?? '';
 	else if (BOOLEAN.has(key) && (value === 'true' || value === 'false')) coerced = value === 'true';
 	else if (coerced === 'auto' && OVERFLOW.has(key)) coerced = 'scroll';
@@ -491,7 +524,10 @@ function assign(out: GpuiStyle, key: string, value: string) {
 }
 
 function expand(out: GpuiStyle, key: string, value: string) {
-	const parts = value.split(/\s+/);
+	const targets = BOX[key];
+	if (!targets && key !== 'gap') return false;
+	// By CSS tokens, so `calc(100% - 1px) 4px` is two values.
+	const parts = split_top(value, ' ');
 
 	if (key === 'gap' && parts.length === 2) {
 		assign(out, 'rowGap', parts[0]);
@@ -499,8 +535,7 @@ function expand(out: GpuiStyle, key: string, value: string) {
 		return true;
 	}
 
-	const targets = BOX[key];
-	if (!targets || parts.length > 4 || (parts.length === 1 && key !== 'inset')) return false;
+	if (!targets || parts.length === 0 || parts.length > 4 || (parts.length === 1 && key !== 'inset')) return false;
 
 	const fill = FILL[parts.length - 1];
 	for (let i = 0; i < 4; i++) assign(out, targets[i], parts[fill[i]]);
@@ -625,8 +660,8 @@ export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = []
 	merge(style, parse_css_text(attrs.style as string | undefined, el));
 	for (const [key, attr] of PSEUDO_ATTRS) {
 		const inline = attrs[attr] as string | undefined;
-		if (pseudo[key] || inline) style[key] = merge(pseudo[key] ?? {}, parse_css_text(inline, el));
+		if (pseudo[key] || inline) style[key] = resolve_background(merge(pseudo[key] ?? {}, parse_css_text(inline, el)), style);
 	}
 
-	return style;
+	return resolve_background(style);
 }

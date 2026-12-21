@@ -40,20 +40,23 @@ work for class rules, which are translated the same way.
   declares one for itself and what is inside it (`.card { --token: #fff; }`,
   `style="--token: #fff"`), and from a style prop on a component (`<Card --token="#fff" />`). See
   [Theming with CSS variables](#theming-with-css-variables).
-- Any CSS Color 4 syntax: hex, named colours, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`,
-  `oklab()`, `oklch()`, `color()` and relative colours (`oklch(from red l c h / 0.5)`). Colours
-  outside sRGB are clipped to it.
+- Hex, named colours, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and
+  relative colours (`oklch(from red l c h / 0.5)`). Colours outside sRGB are clipped to it. `color()`
+  paints nothing, and neither does `currentcolor` outside a shadow, so a border needs a colour of its own.
 - `color-mix()` of a colour and `transparent`, in any space, which is how Tailwind writes an opacity
   modifier (`bg-primary/50`). A mix of two colours is dropped with a warning.
 - `calc()` and the other CSS math functions (`min()`, `max()`, `clamp()`, `round()`, `abs()` and the
   rest), worked out after the `var()`s in them resolve. One mixing `%` with a length
   (`calc(100% - 1px)`) has no answer and is dropped, and so is one adding a bare `0` to a length
   (`calc(2px + 0)`), as in a browser.
-- `box-shadow`, any number of layers, `inset` included. A layer coloured `currentcolor` is painted
-  black, since there is no current colour to hand it.
+- `box-shadow`, any number of layers, `inset` included, the first painted on top as in CSS. A layer
+  coloured `currentcolor`, faded or not (`ring-current/50`), is painted black, since there is no
+  current colour to hand it.
 - `background` or `background-image` as a `linear-gradient()`: an angle or `to <side>`, an optional
   `in oklab` / `in srgb`, and its stops. GPUI paints two stops, so with more, the first and last are
-  kept and a warning says how many went.
+  kept and a warning says how many went. A corner (`to top right`) is read as 45° whatever the box's
+  shape. GPUI paints one fill, so a gradient takes the place of the `background-color` under it, and
+  `background-image: none` brings the colour back.
 - `display: flex | grid` and the flexbox properties, `position: absolute`,
   `overflow: hidden | scroll | auto`, `opacity`, `cursor`, `white-space`, `text-overflow`,
   `font-size`, `font-family`, `font-weight`, `text-align`, `text-decoration` and
@@ -105,8 +108,8 @@ Values are logical pixels unless noted, and `rem` is 16 px, GPUI's fixed rem siz
 keywords are recognised.
 
 - Layout: `display: flex | grid`; `flex-direction: row | column`;
-  `flex-wrap: wrap | wrap-reverse | nowrap`; `flex-grow`, `flex-shrink`, `flex-basis`; `gap`,
-  `row-gap`, `column-gap`.
+  `flex-wrap: wrap | wrap-reverse | nowrap`; `flex-grow`, `flex-shrink`, `flex-basis` (a length, or
+  `auto`, GPUI's default, which undoes an earlier basis); `gap`, `row-gap`, `column-gap`.
 - Alignment: `align-items: center | start | end | stretch | baseline`;
   `align-self: center | start | end | stretch | baseline`;
   `align-content: center | start | end | space-between | space-around | space-evenly | stretch | normal`;
@@ -632,10 +635,13 @@ from another directory. Tailwind compiles it as for a browser, then each utility
 becomes a one-class rule in a global sheet, ranked in Tailwind's order whatever order the `class`
 attribute names them in (only one Tailwind sheet may be registered at a time; calling `use_tailwind()`
 again replaces the previous sheet). Theme values are inlined rather than exposed as `:root` variables,
-so a component's `<style>` block cannot read `var(--color-blue-500)`; the app's own `:root` variables
+so a component's `<style>` block cannot read `var(--color-blue-500)`, except a theme variable that a
+`:root` or class rule declares again (`.dark { --color-brand: #000 }`), which stays a variable so that
+rule reaches the utilities reading it. The app's own `:root` variables
 and Tailwind's composition variables (`--tw-shadow`, `--tw-ring-color`, the gradient stops) stay
 variables, so `shadow-sm ring-2 ring-ring/50` or `bg-linear-to-r from-a to-b` compose per element as
-in a browser, and a `.dark` class declaring a palette switches what is inside it. `sheet.dropped`
+in a browser, and a `.dark` class declaring a palette switches what is inside it (its other
+declarations, such as a `color`, are not followed; nor is `:root.dark`). `sheet.dropped`
 lists the utilities in your sources that can't reach GPUI (rules outside `@layer utilities`, `@container`
 and `@starting-style` are ignored), and `sheet.approximated` the ones that render differently, with why.
 `@supports` blocks are currently walked unconditionally.
@@ -649,21 +655,25 @@ How the rest of this page applies to Tailwind:
   utility under that state, such as `ring-2 hover:ring-red-500`, is dropped).
 - A variant whose selector is an ancestor class (`dark:` through `@custom-variant dark (&:is(.dark *))`
   or Tailwind's `@custom-variant dark (&:where(.dark, .dark *))`) works inside an element with that
-  class (and on the `.dark` element itself in the `:where(.dark, .dark *)` form). Outside it the
+  class, and in both forms on the `.dark` element itself, which a browser does only for the
+  `:where(.dark, .dark *)` one. Outside it the
   declaration reads an unset variable, so the renderer warns once that `--tw-in-dark` is not defined.
 - Every other variant needs a selector GPUI can't match and is dropped: `group-*`, `peer-*`, `data-*`,
   `aria-*`, `has-*`, `first:`/`last:`/`odd:`, `disabled:`, `placeholder:`, `*:`, `[&_svg]:`, `before:`/`after:`.
 - `hidden` is `visibility: hidden` with `position: absolute`, so it paints nothing and takes no room: GPUI has
   no `display: none`. A display utility under a breakpoint or state (`hidden sm:inline`, `hidden md:flex`,
-  even a display GPUI lacks) emits a compound rule that only matches alongside `hidden`, putting
-  `visibility: visible` and `position: relative` back without disturbing `fixed md:flex` or `invisible md:flex`.
-  `{#if}` remains the real way to take something out.
+  even a display GPUI lacks) emits a compound rule that only matches alongside an earlier `hidden`,
+  putting back the position and visibility the element would have without it: `fixed hidden md:flex`
+  stays fixed and `invisible hidden md:flex` invisible, while a later hide (`sm:flex lg:hidden`) still
+  wins where it applies. `{#if}` remains the real way to take something out.
 - `static` and `sticky` read as `relative`, so `fixed md:static` puts a drawer back in the flow on desktop
   (note `sticky` with offsets like `top-16` shifts the element statically by 64 px).
 - `space-x-*` and `space-y-*` select the children, so bare `space-x-*`/`space-y-*` utilities (numeric,
   `px`, or `px`/`rem` arbitrary values, without variants) become a `column-gap`, or a flex column with a `row-gap`.
 - What the base layer's `*` rule sets (`border-color`, `outline-color`, `scrollbar-color`,
   `scrollbar-width`) is repeated on each utility that needs it, since GPUI inherits none of them.
+  Without a `border-color` there, Tailwind's border is `currentColor`, which GPUI can't follow, so it
+  takes the `body` text colour (black without one) and the utility is listed in `sheet.approximated`.
   `html` and `body` rules come back through `root_style(sheet)`, which keeps the root filling the window, and a system font stack is left to GPUI's
   default font: GPUI takes one family, which has to be one it can load.
 - A `text-*` size brings its line height in pixels; a unitless `leading-*` is dropped, as GPUI would

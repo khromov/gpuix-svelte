@@ -15,7 +15,7 @@ import * as tailwind_web from '../src/tailwind-web.ts';
 import * as tailwind_dom from '../src/tailwind-dom.ts';
 import { decode_png } from '../src/app-bundle.ts';
 import { hasTestGpuixRenderer } from '@gpuix/native';
-import { build_style } from 'gpuix-svelte';
+import { build_style, type GpuiStyle } from 'gpuix-svelte';
 import { check, finish } from 'gpuix-svelte/test';
 
 const CSS = `@import 'tailwindcss';
@@ -69,13 +69,14 @@ const s = await sheet([
 	'grid-cols-3', 'opacity-50',
 	'hover:bg-background', 'focus:bg-background', 'focus-visible:ring-2', 'focus-visible:ring-ring/50',
 	'hover:from-red-500', 'shadow-sm', 'shadow-[0_6px_8px_#000000]', 'shadow-[inset_0_0_0_6px_#ff0000]',
-	'ring-1', 'ring-2', 'ring-blue-500', 'dark:ring-red-500',
+	'ring-1', 'ring-2', 'ring-blue-500', 'dark:ring-red-500', 'shadow-red-500/0', 'shadow-transparent', 'ring-current/50',
 	'md:flex', 'lg:fixed', 'lg:flex', 'fixed', 'invisible', 'hidden', 'overflow-y-auto', 'dark:overflow-y-auto',
 	'space-y-2', 'space-y-4', 'gap-y-2',
 	'bg-linear-to-r', 'from-background', 'to-foreground', 'from-[#ff0000]', 'to-[#0000ff]',
 	'mx-auto', 'grid', 'static', 'sticky', 'sm:inline', '-translate-x-full', 'md:translate-x-0',
 	'space-y-1.5', 'space-x-[3px]', 'space-x-[1rem]', 'dark:bg-red-500', 'group-hover:flex', 'data-[state=open]:flex',
-	'transition', 'translate-x-1', 'dark'
+	'transition', 'translate-x-1', 'dark', 'sm:flex', 'lg:hidden', 'inset-0', 'bg-none', 'md:bg-none', 'hover:bg-none',
+	'flex-none', 'basis-auto', 'bg-radial', 'bg-conic', 'border-red-500', 'hover:border-2', 'border-0', 'border-s-2', 'print:hidden'
 ]);
 
 // --- the sheet ---------------------------------------------------------------------------
@@ -100,13 +101,13 @@ check('flex shorthands handle 1, initial, basis length and calc', [style_of(s, '
 ]);
 check('border takes the base layer colour', style_of(s, 'border'), { borderColor: '#eee', borderStyle: 'solid', borderWidth: 1 });
 check('border-x keeps border-style solid', style_of(s, 'border-x'), { borderColor: '#eee', borderStyle: 'solid', borderLeftWidth: 1, borderRightWidth: 1 });
-check('hover and dark border defaults stay scoped', [
+check('a border default sits on the element outside any state, and a dark one stays scoped', [
 	style_of(s, 'hover:border'),
 	style_of(s, 'dark:border'),
 	style_of(s, 'dark:border', { dark: true }),
 	style_of(s, 'dark:overflow-y-auto', { dark: true }).scrollbarWidth
 ], [
-	{ hover: { borderColor: '#eee', borderStyle: 'solid', borderWidth: 1 } },
+	{ borderColor: '#eee', hover: { borderStyle: 'solid', borderWidth: 1 } },
 	{},
 	{ borderColor: '#eee', borderStyle: 'solid', borderWidth: 1 },
 	8
@@ -136,14 +137,15 @@ check('a scroll container gets the scrollbar the base layer asks for', style_of(
 check('hover becomes a native state', style_of(s, 'hover:bg-background'), { hover: { backgroundColor: 'oklch(100% 0 0)' } });
 check('focus maps to focusVisible', style_of(s, 'focus:bg-background'), { focusVisible: { backgroundColor: 'oklch(100% 0 0)' } });
 check('breakpoints become media', s.rules['md:flex'].at(-1)?.media, ['(width >= 48rem)']);
+// Native paints the last shadow on top, so these lists run opposite to CSS's.
 check('a shadow composes from Tailwind variables', style_of(s, 'shadow-sm').boxShadow, [
-	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' },
-	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' }
+	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' },
+	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' }
 ]);
 check('a focus ring takes its colour from a sibling state utility, beside the shadow', style_of(s, 'shadow-sm focus-visible:ring-2 focus-visible:ring-ring/50').focusVisible?.boxShadow, [
-	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklab(from #36f l a b / calc(alpha * 0.5))' },
+	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' },
 	{ offsetX: 0, offsetY: 1, blurRadius: 3, spreadRadius: 0, color: '#0000001a' },
-	{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadRadius: -1, color: '#0000001a' }
+	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklab(from #36f l a b / calc(alpha * 0.5))' }
 ]);
 check('a gradient composes from direction and stops', style_of(s, 'bg-linear-to-r from-background to-foreground').background, {
 	type: 'linear-gradient',
@@ -181,6 +183,14 @@ check('dark: ring variable never leaks outside .dark', [
 	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklch(62.3% .214 259.815)' },
 	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklch(63.7% .237 25.331)' }
 ]);
+const ring = { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklch(62.3% .214 259.815)' };
+check('a shadow coloured away to nothing leaves the ring beside it', [
+	style_of(s, 'shadow-sm shadow-red-500/0 ring-2 ring-blue-500').boxShadow,
+	style_of(s, 'shadow-sm shadow-transparent ring-2 ring-blue-500').boxShadow
+], [[ring], [ring]]);
+check('a faded current-colour ring paints a faded black one', style_of(s, 'ring-2 ring-current/50').boxShadow, [
+	{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 2, color: 'oklab(from #000000 l a b / calc(alpha * 0.5))' }
+]);
 check('space-y becomes a gap', [style_of(s, 'space-y-2'), 'space-y-2' in s.approximated], [{ display: 'flex', flexDirection: 'column', rowGap: 8 }, true]);
 check('competing space-y utilities rank in stylesheet order', [style_of(s, 'space-y-2 space-y-4'), style_of(s, 'space-y-4 space-y-2')], [
 	{ display: 'flex', flexDirection: 'column', rowGap: 16 },
@@ -188,12 +198,66 @@ check('competing space-y utilities rank in stylesheet order', [style_of(s, 'spac
 ]);
 check('an explicit display wins over the flex column', style_of(s, 'grid space-y-2'), { display: 'grid', flexDirection: 'column', rowGap: 8 });
 check('from its own value, with no gap utility in the sources, including rem', [style_of(s, 'space-y-1.5'), style_of(s, 'space-x-[3px]'), style_of(s, 'space-x-[1rem]')], [{ display: 'flex', flexDirection: 'column', rowGap: 6 }, { columnGap: 3 }, { columnGap: 16 }]);
-check("the html and body styles become the root style, dropping sizes and leaving Tailwind's system font stack to GPUI", s.root_style, 'line-height: 24px; background-color: var(--background); color: var(--foreground)');
+check("the html and body styles become the root style, dropping sizes, the line-height ratio and Tailwind's system font stack, all left to GPUI", s.root_style, 'background-color: var(--background); color: var(--foreground)');
 check('dark: applies to descendants inside .dark only', [style_of(s, 'dark:bg-red-500'), style_of(s, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
 const where_dark = await sheet(['dark', 'dark:bg-red-500'], `@import 'tailwindcss';\n@custom-variant dark (&:where(.dark, .dark *));`);
 check('Tailwind documented :where(.dark, .dark *) variant works', [style_of(where_dark, 'dark:bg-red-500'), style_of(where_dark, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
 check('what GPUI cannot match is reported', ['mx-auto', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'hover:from-red-500', 'rounded-tl-[50%]', 'h-[.5vh]', 'w-[50dvw]'].every((name) => s.dropped.includes(name)), true);
 check('and only that', s.dropped.includes('p-4') || s.dropped.includes('shadow-sm'), false);
+
+const picked = (style: GpuiStyle) => [style.display, style.position, style.visibility];
+check('a hide ranked after a show wins where both apply, and only the hide it follows is undone', [
+	picked(style_of(s, 'sm:flex lg:hidden')),
+	picked(style_of(s, 'hidden md:flex lg:hidden')),
+	picked(style_of(s, 'hidden md:flex lg:hidden', { media: false }))
+], [['flex', 'absolute', 'hidden'], ['flex', 'absolute', 'hidden'], [undefined, 'absolute', 'hidden']]);
+check("a show puts back the element's own position and visibility, not defaults", [
+	picked(style_of(s, 'fixed inset-0 hidden md:flex')),
+	picked(style_of(s, 'invisible hidden md:flex')),
+	picked(style_of(s, 'invisible -translate-x-full md:translate-x-0')),
+	picked(style_of(s, 'hidden md:flex'))
+], [['flex', 'fixed', 'visible'], ['flex', 'relative', 'hidden'], [undefined, undefined, 'hidden'], ['flex', 'relative', 'visible']]);
+const gradient = style_of(s, 'bg-red-500 bg-linear-to-r from-background to-foreground', { media: false }).background;
+check('bg-none takes a gradient from another utility away, in a variant or a state too, showing the colour', [
+	style_of(s, 'bg-red-500 bg-linear-to-r from-background to-foreground md:bg-none'),
+	style_of(s, 'bg-red-500 bg-linear-to-r from-background to-foreground hover:bg-none').hover,
+	typeof gradient
+], [{ backgroundColor: 'oklch(63.7% .237 25.331)' }, { backgroundColor: 'oklch(63.7% .237 25.331)' }, 'object']);
+
+check('flex-none undoes an earlier basis, as basis-auto can now', [style_of(s, 'flex-1 flex-none'), s.dropped.includes('basis-auto')], [{ flexGrow: 0, flexShrink: 0 }, false]);
+check('a gradient GPUI cannot paint is reported, though its stops are variables', [s.dropped.includes('bg-radial'), s.dropped.includes('bg-conic'), s.dropped.includes('bg-linear-to-r')], [true, true, false]);
+check('a state border keeps the colour the element has, and a zero width asks for none', [
+	style_of(s, 'border border-red-500 hover:border-2').hover,
+	s.rules['border-0']?.map((rule) => rule.css)
+], [{ borderStyle: 'solid', borderWidth: 2 }, ['border-style: var(--tw-border-style); border-width: 0']]);
+check('a logical side width maps to its physical side, and print is reported', [style_of(s, 'border-s-2').borderLeftWidth, s.dropped.includes('border-s-2'), s.dropped.includes('print:hidden')], [2, false, true]);
+
+const themed = await sheet(['bg-brand', 'bg-red-500', 'dark', 'night', 'border', 'constructor', 'text-hero', 'text-em', 'wide-or-touch', 'sub-cls', 'hidden', 'dark:fixed', 'dark:md:flex'], `@import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
+@theme { --color-brand: #ffffff; --base: 20px; --text-hero: var(--base); --text-hero--line-height: 1.5; --text-em: 2em; --text-em--line-height: 1.5; }
+@utility constructor { color: red; }
+:root { --color-red-500: #00ff00; --x: blue !important; }
+@media (min-width: 768px) { :root { --wide: 1px; } }
+@supports (color: red) { :root { --supported: 2px; } }
+.dark { --color-brand: #000000; --y: red !important; color: #ffffff; }
+.night, [data-theme='night'] { --color-brand: #111111; }
+@layer utilities {
+	@media (hover: none), (min-width: 768px) { .wide-or-touch { color: blue; } }
+	@layer nested { .sub-cls { color: green; } }
+}`);
+check(':root variables under @media keep their query, and under @supports are read', [themed.root.find((root) => root.media)?.vars, themed.root[0].vars.supported], [{ wide: '1px' }, '2px']);
+check('a class declares its variables beside other declarations, and each class of a selector list does', [style_of(themed, 'bg-brand', { dark: true }), themed.rules.night?.[0]?.vars], [{ backgroundColor: '#000' }, { 'color-brand': '#111' }]);
+check("a theme size's line height is in pixels when the size is a length, and left out when it is not", [themed.rules['text-hero']?.[0]?.css, themed.dropped.includes('text-em')], ['font-size: 20px; line-height: var(--tw-leading, 30px)', true]);
+check('a comma media list keeps the alternatives a window can answer, and a nested layer stays a utility', [themed.rules['wide-or-touch']?.[0]?.media, themed.rules['sub-cls']?.[0]?.css], [['(width >= 768px)'], 'color: green']);
+check('a restore names an ancestor gate once', Object.values(themed.rules).flat().some((rule) => rule.css?.includes(')var(--tw-in-dark)')), false);
+check('a theme variable a rule declares again stays a variable, so the rule reaches its utilities', [
+	style_of(themed, 'bg-brand'),
+	style_of(themed, 'bg-brand', { dark: true }),
+	style_of(themed, 'bg-red-500')
+], [{ backgroundColor: '#fff' }, { backgroundColor: '#000' }, { backgroundColor: '#0f0' }]);
+check('!important leaves a variable for the important layer, never its value', [themed.root[0].important, themed.rules.dark?.find((rule) => rule.vars?.y)?.vars?.y], [{ x: 'blue' }, 'red']);
+check("Tailwind's currentColor border takes the text colour, black here, and says so", [style_of(themed, 'border').borderColor, 'border' in themed.approximated], ['#000000', true]);
+check('a utility may be named after an Object.prototype member', themed.rules['constructor' as string]?.[0]?.css, 'color: red');
 
 // --- build_tailwind on the demo + target splits ------------------------------------------
 const demo = await build_tailwind(fileURLToPath(new URL('../examples/tailwind/app.css', import.meta.url)));
@@ -205,7 +269,6 @@ check('root_style keeps fill defaults alongside stylesheet root declarations', r
 	width: '100%',
 	height: '100%',
 	position: 'relative',
-	lineHeight: 24,
 	backgroundColor: 'oklch(100% 0 0)',
 	color: 'oklch(0% 0 0)'
 });
@@ -299,4 +362,4 @@ if (mounted) {
 	}
 } else console.log('tailwind: no TestGpuixRenderer here, so the mounted checks are skipped');
 
-finish('tailwind', mounted ? 59 : 50);
+finish('tailwind', mounted ? 77 : 68);

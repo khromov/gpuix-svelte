@@ -39,7 +39,17 @@ export function split_top(value: string, sep: ',' | ' '): string[] {
 
 const ident = (node: ComponentValue | undefined) => (node && isTokenNode(node) && isTokenIdent(node.value) ? node.value[4].value.toLowerCase() : null);
 
-const is_color = (node: ComponentValue) => isFunctionNode(node) || (isTokenNode(node) && (isTokenHash(node.value) || isTokenIdent(node.value)));
+/** The colour functions native 0.11's csscolorparser paints; `color()` is not among them. */
+const COLOR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch']);
+
+/** Idents that are never a colour, though a malformed gradient or shadow puts them where one goes. */
+const NOT_COLORS = new Set(['to', 'in', 'none', 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer']);
+
+/** A colour by its shape alone: a name or hash native judges itself, or a colour function, never a `calc()` left unsolved. */
+const is_color = (node: ComponentValue) =>
+	isFunctionNode(node)
+		? COLOR_FUNCTIONS.has(node.getName().toLowerCase())
+		: isTokenNode(node) && (isTokenHash(node.value) || (isTokenIdent(node.value) && !NOT_COLORS.has(node.value[4].value.toLowerCase())));
 
 const percentage = (node: ComponentValue | undefined) => (node && isTokenNode(node) && isTokenPercentage(node.value) ? node.value[4].value / 100 : null);
 
@@ -75,7 +85,16 @@ export function evaluate_math(value: string): string {
 
 // --- color-mix() -------------------------------------------------------------
 
-const MIX_SPACES = new Set(['srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'lab', 'oklab', 'xyz', 'xyz-d50', 'xyz-d65', 'hsl', 'hwb', 'lch', 'oklch']);
+const POLAR_SPACES = new Set(['hsl', 'hwb', 'lch', 'oklch']);
+const MIX_SPACES = new Set(['srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'lab', 'oklab', 'xyz', 'xyz-d50', 'xyz-d65', ...POLAR_SPACES]);
+const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+
+/** `in <space>`, or `in <polar space> <method> hue`. */
+function is_interpolation(nodes: ComponentValue[]): boolean {
+	const [word, space, method, hue, ...rest] = nodes.map(ident);
+	if (word !== 'in' || !MIX_SPACES.has(space ?? '') || rest.length > 0) return false;
+	return method === undefined || (POLAR_SPACES.has(space!) && HUE_METHODS.has(method ?? '') && hue === 'hue');
+}
 
 type MixStop = { color: ComponentValue; p: number | null };
 
@@ -95,14 +114,16 @@ function mix_stop(nodes: ComponentValue[]): MixStop | null {
  */
 function faded(mix: FunctionNode): string | null {
 	const [space, ...stops] = split_commas(mix.value).map(solid);
-	if (stops.length !== 2 || ident(space[0]) !== 'in' || !MIX_SPACES.has(ident(space[1]) ?? '')) return null;
+	if (stops.length !== 2 || !is_interpolation(space)) return null;
 	const [a, b] = stops.map(mix_stop);
 	if (a === null || b === null) return null;
 	const clear = (stop: MixStop) => ident(stop.color) === 'transparent';
-	if (clear(a) === clear(b)) return null;
 	const p1 = a.p ?? (b.p === null ? 0.5 : 1 - b.p);
 	const p2 = b.p ?? 1 - p1;
 	if (p1 < 0 || p2 < 0 || p1 > 1 || p2 > 1 || p1 + p2 === 0) return null;
+	// Tailwind's `shadow-transparent` and `shadow-x/0` fade a colour that is already `transparent`.
+	if (clear(a) && clear(b)) return 'transparent';
+	if (!clear(a) && !clear(b)) return null;
 	const [color, p] = clear(a) ? [b.color, p2] : [a.color, p1];
 	// CSS scales the percentages to a sum of 100%, and one under 100% fades the result by that much more.
 	const alpha = (p / (p1 + p2)) * Math.min(1, p1 + p2);
@@ -165,12 +186,13 @@ export function parse_box_shadow(value: string): BoxShadow[] | null {
 		if (lengths.length < 2 || lengths.length > 4) return null;
 		const [offsetX, offsetY, blurRadius = 0, spreadRadius = 0] = lengths;
 		if (blurRadius < 0) return null;
-		if (offsetX === 0 && offsetY === 0 && blurRadius === 0 && spreadRadius === 0) continue;
-		// GPUI has no current colour to hand a shadow, so `currentcolor`, and a shadow naming no colour, paint black.
-		if (color === null || color.toLowerCase() === 'currentcolor') color = '#000000';
+		if ((offsetX === 0 && offsetY === 0 && blurRadius === 0 && spreadRadius === 0) || color?.toLowerCase() === 'transparent') continue;
+		// GPUI has no current colour to hand a shadow, so `currentcolor`, faded or not, and a shadow naming no colour, paint black.
+		color = color === null ? '#000000' : color.replace(/(?<![\w-])currentcolor(?![\w-])/gi, '#000000');
 		shadows.push({ offsetX, offsetY, blurRadius, spreadRadius, color, ...(inset && { inset }) });
 	}
-	return shadows;
+	// CSS paints the first shadow on top, native the last.
+	return shadows.reverse();
 }
 
 // --- linear-gradient() -------------------------------------------------------
@@ -196,8 +218,6 @@ function side_angle(words: string[]): number | null {
 	if (b - a === 0 || b - a === 180) return null;
 	return b - a === 270 ? 315 : (a + b) / 2;
 }
-
-const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
 
 /** GPUI interpolates in `srgb` or `oklab`; `oklch` differs from `oklab` only in the hue path, so it is read as that. */
 function color_space(words: string[]): 'srgb' | 'oklab' | null {
@@ -248,13 +268,16 @@ export function parse_linear_gradient(value: string): Gradient | null {
 	);
 	if (stops.length < 2 || stops.some((stop) => stop === null)) return null;
 	const [from, to] = [stops[0]!, stops[stops.length - 1]!];
+	// CSS moves a stop placed before an earlier one up to it, so a middle stop can move the last one too.
+	let last = from.position ?? 0;
+	for (const stop of stops.slice(1, -1)) if (stop!.position !== null) last = Math.max(last, stop!.position);
 	const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 	return {
 		type: 'linear-gradient',
 		angle: line?.degrees ?? 180,
 		stops: [
 			{ color: from.color, position: clamp01(from.position ?? 0) },
-			{ color: to.color, position: clamp01(to.position ?? 1) }
+			{ color: to.color, position: clamp01(Math.max(last, to.position ?? 1)) }
 		],
 		...(line?.colorSpace && { colorSpace: line.colorSpace }),
 		dropped_stops: stops.length - 2

@@ -318,7 +318,9 @@ const refused = (key: string, value: unknown) => {
 	}
 };
 console.warn = () => {};
-check('no keyword reaches any pixel-only key, each of which native would refuse it on', PIXEL_ONLY.filter((key) => key in parse_css_text(`${key}: auto`) || !refused(key, 'auto')), []);
+// What ships is the JSON, which leaves out the `undefined` that `flex-basis: auto` resets an earlier basis with.
+const ships = (css: string, key: string) => key in JSON.parse(JSON.stringify(parse_css_text(css)));
+check('no keyword reaches any pixel-only key, each of which native would refuse it on', PIXEL_ONLY.filter((key) => ships(`${key}: auto`, key) || !refused(key, 'auto')), []);
 check('no number reaches any text key, each of which native would refuse it on', TEXT_ONLY.filter((key) => key in parse_css_text(`${key}: 123456`) || !refused(key, 123456)), []);
 check(
 	'every dimension key takes % and auto, reads intrinsic sizes as auto, and keeps out a length native would refuse',

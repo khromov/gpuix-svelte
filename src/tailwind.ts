@@ -16,8 +16,8 @@ import { Scanner } from '@tailwindcss/oxide';
 import { Features, transform } from 'lightningcss';
 import { parseCss, type AST } from 'svelte/compiler';
 import { evaluate_math, split_top } from './css-values.ts';
-import { parse_media_query } from './media.ts';
-import { supports_declaration } from './style.ts';
+import { media_constant, parse_media_query } from './media.ts';
+import { IMPORTANT, supports_declaration } from './style.ts';
 import { root_style, use_tailwind } from './tailwind-web.ts';
 import type { ClassRule, Pseudo, RootRule } from './types.ts';
 
@@ -39,6 +39,8 @@ export interface TailwindSheet {
 type Node = AST.CSS.Rule | AST.CSS.Atrule | AST.CSS.Declaration;
 type Vars = Map<string, string>;
 type State = Exclude<Pseudo, null>;
+/** A utility's main rule: its rank in Tailwind's order and what it applies under. */
+type Placed = { name: string; rank: number; pseudo: Pseudo; gate: string; at: { media?: string[] } };
 
 /** `focus` reads as `focus-visible`: GPUI tells the renderer of keyboard focus only. */
 const PSEUDOS: Record<string, State> = {
@@ -76,6 +78,10 @@ const RENAMED: Record<string, string> = {
 	'border-start-end-radius': 'border-top-right-radius',
 	'border-end-start-radius': 'border-bottom-left-radius',
 	'border-end-end-radius': 'border-bottom-right-radius',
+	'border-inline-start-width': 'border-left-width',
+	'border-inline-end-width': 'border-right-width',
+	'border-inline-start-style': 'border-style',
+	'border-inline-end-style': 'border-style',
 	'border-top-style': 'border-style',
 	'border-right-style': 'border-style',
 	'border-bottom-style': 'border-style',
@@ -100,6 +106,8 @@ const KEYWORD_ALIASES: Record<string, Record<string, string>> = {
 
 /** What the base layer's `*` sets that GPUI never inherits, and the utilities that need it said again. */
 const SCROLLS = /^overflow(?:-[xy])?:(?:scroll|auto)$/;
+/** What Tailwind leaves at `currentColor` when the base layer names no colour; not `outline-color`, since GPUI has no `outline-style: none` to take an outline away again. */
+const CURRENT_COLOR = new Set(['border-color']);
 const BASE_DEFAULTS: Array<[property: string, needed_by: RegExp]> = [
 	['border-color', /^border(?:-(?:top|right|bottom|left))?-width:/],
 	['outline-color', /^outline-width:/],
@@ -152,8 +160,8 @@ const is_flex_basis = (token: string) => token === 'auto' || token === 'content'
 
 /** `flex: 1`, `flex: auto`, `flex: none`, `flex: 0 auto`, `flex: 10px` and `flex: <grow> <shrink> <basis>`. */
 function expand_flex(value: string): Array<[string, string]> {
-	if (value === 'none') return [['flex-grow', '0'], ['flex-shrink', '0']];
-	if (value === 'auto') return [['flex-grow', '1'], ['flex-shrink', '1']];
+	if (value === 'none') return [['flex-grow', '0'], ['flex-shrink', '0'], ['flex-basis', 'auto']];
+	if (value === 'auto') return [['flex-grow', '1'], ['flex-shrink', '1'], ['flex-basis', 'auto']];
 	const parts = split_top(value, ' ');
 	let grow = '1';
 	let shrink = '1';
@@ -172,7 +180,8 @@ function expand_flex(value: string): Array<[string, string]> {
 	if (/^[\d.]+$/.test(grow)) out.push(['flex-grow', grow]);
 	if (/^[\d.]+$/.test(shrink)) out.push(['flex-shrink', shrink]);
 	if (basis === '0%') out.push(['flex-basis', '0']);
-	else if (basis !== 'auto' && basis !== 'content' && !/%/.test(basis)) out.push(['flex-basis', basis]);
+	else if (basis === 'auto' || basis === 'content') out.push(['flex-basis', 'auto']);
+	else if (!/%/.test(basis)) out.push(['flex-basis', basis]);
 	return out;
 }
 
@@ -208,8 +217,8 @@ function lower(property: string, value: string, approx: (why: string) => void): 
 	if (property === 'scrollbar-width') value = value === 'thin' ? '8px' : value === 'none' ? '0' : value;
 	if (/(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:em|vh|vw|dvh|dvw|svh|svw|lvh|lvw|vmin|vmax|vi|vb|ch|ex|cqw|cqh)\b/.test(value)) return [];
 	if (/\b(?:inherit|initial|unset|revert)\b/.test(value)) return [];
-	// GPUI reads a unitless line-height as pixels; one that came from a ratio has no font size here to scale by.
-	if (property === 'line-height' && /^[\d.]+$/.test(value)) return [];
+	// GPUI reads a unitless line-height as pixels, a `var()` fallback's too; one that came from a ratio has no font size here to scale by.
+	if (property === 'line-height' && /^(?:var\(--[\w-]+,\s*)*[\d.]+\)*$/.test(value)) return [];
 	return supports_declaration(property, value) ? [[property, value]] : [];
 }
 
@@ -274,25 +283,32 @@ function first_class(node: unknown): string | null {
 	return best;
 }
 
-const only = (prelude: AST.CSS.SelectorList) =>
-	prelude.children.length === 1 && prelude.children[0].children.length === 1 && prelude.children[0].children[0].selectors.length === 1
-		? prelude.children[0].children[0].selectors[0]
-		: null;
 const has = (prelude: AST.CSS.SelectorList, test: (s: AST.CSS.SimpleSelector) => boolean) =>
 	prelude.children.some((c) => c.children.length === 1 && c.children[0].selectors.length === 1 && test(c.children[0].selectors[0]));
 const is_root = (prelude: AST.CSS.SelectorList) => has(prelude, (s) => s.type === 'PseudoClassSelector' && s.name === 'root');
 const is_universal = (prelude: AST.CSS.SelectorList) => has(prelude, (s) => s.type === 'TypeSelector' && s.name === '*');
 const is_tag = (prelude: AST.CSS.SelectorList, tag: string) => has(prelude, (s) => s.type === 'TypeSelector' && s.name === tag);
 
-/** Media a window can answer: its size and orientation. A desktop always hovers with a fine pointer. */
+/**
+ * Media a window can answer: its size and orientation. A desktop always hovers with a fine pointer, so each
+ * alternative of a comma list that asks for one holds and one that asks for neither never does. Null for a
+ * query that can't or never holds (`print`), which drops what it wraps.
+ */
 function media_prelude(prelude: string): string | null | 'always' {
-	if (/\(\s*(?:any-)?hover\s*:\s*none\s*\)|\(\s*(?:any-)?pointer\s*:\s*(?:coarse|none)\s*\)/.test(prelude)) return null;
-	const rest = prelude
-		.replace(/\(\s*(?:any-)?hover\s*:\s*hover\s*\)|\(\s*(?:any-)?pointer\s*:\s*fine\s*\)/g, '')
-		.replace(/^\s*and\s+|\s+and\s*$|\band\s+(?=and\b)/g, '')
-		.trim();
-	if (rest === '') return 'always';
-	return parse_media_query(rest) === null ? null : rest;
+	const alternatives: string[] = [];
+	for (const alternative of split_top(prelude, ',')) {
+		if (/\(\s*(?:any-)?hover\s*:\s*none\s*\)|\(\s*(?:any-)?pointer\s*:\s*(?:coarse|none)\s*\)/.test(alternative)) continue;
+		const rest = alternative
+			.replace(/\(\s*(?:any-)?hover\s*:\s*hover\s*\)|\(\s*(?:any-)?pointer\s*:\s*fine\s*\)/g, '')
+			.replace(/^\s*and\s+|\s+and\s*$|\band\s+(?=and\b)/g, '')
+			.trim();
+		if (rest === '') return 'always';
+		alternatives.push(rest);
+	}
+	const query = alternatives.join(', ');
+	const list = alternatives.length === 0 ? null : parse_media_query(query);
+	const constant = list === null ? false : media_constant(list);
+	return constant === false ? null : constant === true ? 'always' : query;
 }
 
 const declarations = (block: AST.CSS.Block) => block.children.filter((c): c is AST.CSS.Declaration => c.type === 'Declaration');
@@ -305,6 +321,7 @@ export function flatten(css: string): TailwindSheet {
 	const theme: Vars = new Map();
 	const initial: Record<string, string> = {};
 	const app: Record<string, string> = {};
+	const app_important: Record<string, string> = {};
 	const base: Record<string, string> = {};
 	const root_decls: Record<string, string> = {};
 	/** Variables a state or ancestor rule declares, so GPUI never applies them unconditionally or drops sibling state reads. */
@@ -312,6 +329,8 @@ export function flatten(css: string): TailwindSheet {
 	const ancestor_vars = new Map<string, Set<string>>();
 	const state_ancestor_vars: Record<State, Map<string, Set<string>>> = { hover: new Map(), active: new Map(), focusVisible: new Map() };
 	const element_rules: Array<{ selector: string; vars: Record<string, string> }> = [];
+	/** `:root` variables under a media query a window can answer, each set its own `RootRule`. */
+	const media_roots: Array<{ media: string[]; vars: Record<string, string>; important: Record<string, string> }> = [];
 	const add_scoped_var = (map: Map<string, Set<string>>, scope: string, name: string) => {
 		let set = map.get(scope);
 		if (!set) map.set(scope, (set = new Set()));
@@ -319,7 +338,7 @@ export function flatten(css: string): TailwindSheet {
 	};
 
 	// First pass: theme values, @property initial values, the app's palette, the base layer, and which variables states/ancestors declare.
-	const collect = (nodes: Node[], layer: string | null) => {
+	const collect = (nodes: Node[], layer: string | null, media: string[] = []) => {
 		for (const node of nodes) {
 			if (node.type === 'Atrule') {
 				if (node.name === 'property') {
@@ -329,21 +348,28 @@ export function flatten(css: string): TailwindSheet {
 					// lightningcss prints a registered length's `0px` as `0`, which `calc(2px + var(--tw-ring-offset-width))` can't add to.
 					if (value !== undefined) initial[node.prelude.trim().slice(2)] = value.trim() === '0' && syntax.includes('<length') ? '0px' : value;
 				} else if (node.name === 'layer') {
-					collect(children(node), node.prelude.trim());
+					collect(children(node), layer === 'utilities' ? layer : node.prelude.trim(), media);
+				} else if (node.name === 'supports') {
+					collect(children(node), layer, media);
 				} else if (node.name === 'media') {
 					const prelude = media_prelude(node.prelude);
-					if (prelude === 'always') collect(children(node), layer);
-					else if (prelude !== null && layer === 'utilities') collect(children(node), layer);
+					if (prelude === 'always') collect(children(node), layer, media);
+					else if (prelude !== null) collect(children(node), layer, layer === 'utilities' ? media : [...media, prelude]);
 				}
 				continue;
 			}
 			if (node.type !== 'Rule') continue;
 			const decls = declarations(node.block);
 			if (is_root(node.prelude)) {
+				if (layer === 'theme' && media.length > 0) continue;
+				const into = media.length === 0 ? { vars: app, important: app_important } : { vars: {}, important: {} };
+				if (media.length > 0) media_roots.push({ media, ...into });
 				for (const d of decls) {
 					if (!d.property.startsWith('--')) continue;
-					if (layer === 'theme') theme.set(d.property.slice(2), d.value);
-					else app[d.property.slice(2)] = d.value;
+					const name = d.property.slice(2);
+					if (layer === 'theme') theme.set(name, d.value);
+					else if (IMPORTANT.test(d.value)) into.important[name] = d.value.replace(IMPORTANT, '');
+					else into.vars[name] = d.value;
 				}
 			} else if (layer === 'utilities') {
 				for (const complex of node.prelude.children) {
@@ -358,37 +384,58 @@ export function flatten(css: string): TailwindSheet {
 						else if (ancestor) add_scoped_var(ancestor_vars, ancestor, key);
 					}
 				}
+			} else if (media.length > 0) {
+				continue;
 			} else if (is_universal(node.prelude)) {
 				for (const d of decls) base[d.property] = d.value;
 			} else if (is_tag(node.prelude, 'html') || is_tag(node.prelude, 'body')) {
 				for (const d of decls) root_decls[d.property] = d.value;
 			} else {
-				// A lone class declaring only variables, such as `.dark`, works as it does in a browser: on the element that has it.
-				const selector = only(node.prelude);
-				const vars = Object.fromEntries(decls.filter((d) => d.property.startsWith('--')).map((d) => [d.property.slice(2), d.value]));
-				if (selector?.type === 'ClassSelector' && Object.keys(vars).length === decls.length && decls.length > 0)
-					element_rules.push({ selector: unescape(selector.name), vars });
+				// A class's variables, such as `.dark`'s palette, hold on the element that has it, as in a browser; its other declarations are not followed.
+				const vars = Object.fromEntries(decls.filter((d) => d.property.startsWith('--')).map((d) => [d.property.slice(2), d.value.replace(IMPORTANT, '')]));
+				if (Object.keys(vars).length === 0) continue;
+				for (const complex of node.prelude.children) {
+					const [compound, ...rest] = complex.children;
+					const [selector, ...more] = compound?.selectors ?? [];
+					if (rest.length === 0 && more.length === 0 && selector?.type === 'ClassSelector') element_rules.push({ selector: unescape(selector.name), vars });
+				}
 			}
 		}
 	};
 	collect(ast.children as Node[], null);
 
 	// GPUI reads a unitless line-height as pixels, so each `--text-*--line-height` ratio becomes pixels of its own size.
+	// A size that is no fixed length (`2em`, a `clamp()` over `vw`) leaves the ratio for `lower` to drop.
 	for (const [name, value] of theme) {
 		const size = /^text-(.+)--line-height$/.exec(name) && theme.get(name.replace(/--line-height$/, ''));
+		if (!size) continue;
 		const ratio = evaluate_math(value);
-		if (size && /^[\d.]+$/.test(ratio)) theme.set(name, `${+(parseFloat(ratio) * px(evaluate_math(size))).toFixed(2)}px`);
+		const length = evaluate_math(substitute(size, theme) ?? size);
+		if (/^[\d.]+$/.test(ratio) && /^[\d.]+(?:px|rem)$/i.test(length)) theme.set(name, `${+(parseFloat(ratio) * px(length)).toFixed(2)}px`);
 	}
 
-	const sheet: TailwindSheet = { rules: {}, root: [], root_style: '', dropped: [], approximated: {} };
+	// A theme variable that a `:root` or class rule declares again stays a variable, or the utilities reading it never see that.
+	const redeclared: Record<string, string> = {};
+	const declared_again = [app, app_important, ...media_roots.flatMap((root) => [root.vars, root.important]), ...element_rules.map((rule) => rule.vars)];
+	for (const name of declared_again.flatMap((vars) => Object.keys(vars))) {
+		const value = theme.get(name);
+		if (value === undefined) continue;
+		redeclared[name] = value;
+		theme.delete(name);
+	}
+
+	// Plain records would take `constructor` or `toString`, both valid utility names, from Object.prototype.
+	const sheet: TailwindSheet = { rules: Object.create(null), root: [], root_style: '', dropped: [], approximated: Object.create(null) };
 	const dropped = new Set<string>();
 	const markers = new Set<string>();
 	/** Where a dropped utility sat in Tailwind's order, for an approximation to take its place. */
 	const dropped_at = new Map<string, number>();
-	const hidden_rules: Array<{ name: string; order: number }> = [];
-	const display_show_rules: Array<{ name: string; pseudo: Pseudo; gate: string; at: { media?: string[] } }> = [];
-	const hide_translates: Array<{ name: string; order: number }> = [];
-	const show_translates: Array<{ name: string; pseudo: Pseudo; gate: string; at: { media?: string[] } }> = [];
+	const display_hides: Placed[] = [];
+	const display_shows: Placed[] = [];
+	const translate_hides: Placed[] = [];
+	const translate_shows: Placed[] = [];
+	/** Utilities that set a position or visibility themselves, which a restore must not overwrite. */
+	const keepers: Array<Placed & { property: string; value: string }> = [];
 	let order = 0;
 	const add = (name: string, rule: Omit<ClassRule, 'classes' | 'tag'>) =>
 		(sheet.rules[name] ??= []).push({ classes: [name], tag: null, ...rule } as ClassRule);
@@ -398,6 +445,7 @@ export function flatten(css: string): TailwindSheet {
 		return out === null ? null : evaluate_math(out);
 	};
 	const base_value = (property: string) => (base[property] === undefined ? null : inline(base[property]));
+	const current_color = () => (root_decls.color === undefined ? null : inline(root_decls.color)) ?? '#000000';
 	const scope_suffix = (pseudo: Pseudo, ancestor: string | null) => {
 		const anc = ancestor === null ? null : `in-${ancestor.replace(/[^\w-]/g, '_')}`;
 		if (pseudo && anc) return `${pseudo}-${anc}`;
@@ -448,13 +496,16 @@ export function flatten(css: string): TailwindSheet {
 					const key = d.property.slice(2);
 					// A unitless leading would reach a text utility's line-height as pixels.
 					if (key === 'tw-leading' && /^[\d.]+$/.test(value)) continue;
-					vars[suffix ? `${key}-${suffix}` : key] = gate + value;
+					vars[suffix ? `${key}-${suffix}` : key] = gate + value.replace(IMPORTANT, '');
 				} else lowered.push(...lower(d.property, value, approx).map(([p, v]): [string, string] => [p, gate + v]));
 			}
 			const at = { ...(media.length > 0 && { media }) };
+			// The rank the main rule gets below, after the variables-only rule a state utility adds first.
+			const placed: Placed = { name: name!, rank: order + (pseudo && Object.keys(vars).length > 0 ? 1 : 0), pseudo, gate, at };
 			const is_hide = decls.some((d) => d.property === 'display' && d.value.trim() === 'none');
 			const shows = (media.length > 0 || pseudo !== null || ancestor !== null) && decls.some((d) => d.property === 'display' && d.value.trim() !== 'none');
-			if (shows) display_show_rules.push({ name: name!, pseudo, gate, at });
+			if (shows) display_shows.push(placed);
+			let hides_by_translate = false;
 			// GPUI has no transforms. A drawer hides by translating itself a whole width away (`-translate-x-full`) and
 			// comes back at 0 (`md:translate-x-0`), so those two read as hidden and shown; other translates are dropped.
 			if (decls.some((d) => d.property === 'translate' || d.property === 'transform')) {
@@ -462,19 +513,30 @@ export function flatten(css: string): TailwindSheet {
 				if (shift && /^-?100%$/.test(shift)) {
 					lowered.push(['visibility', `${gate}hidden`]);
 					approx('GPUI has no transforms, so a translate by the whole size hides it, as a drawer does');
-					hide_translates.push({ name: name!, order });
-				} else if (shift && /^0(?:px)?$/.test(shift)) show_translates.push({ name: name!, pseudo, gate, at });
+					translate_hides.push(placed);
+					hides_by_translate = true;
+				} else if (shift && /^0(?:px)?$/.test(shift)) translate_shows.push(placed);
 			}
-			if (lowered.length === 0 && Object.keys(vars).length === 0) {
+			// A utility whose own declarations all fail is dropped even if it declares variables, as `bg-radial` does for its stops.
+			if (lowered.length === 0 && (Object.keys(vars).length === 0 || decls.some((d) => !d.property.startsWith('--')))) {
 				dropped.add(name!);
 				order++;
 				continue;
 			}
-			if (is_hide) hidden_rules.push({ name: name!, order });
+			if (is_hide) display_hides.push(placed);
+			else if (!hides_by_translate)
+				for (const [property, value] of lowered) if (property === 'position' || property === 'visibility') keepers.push({ ...placed, property, value });
 			for (const [property, needed_by] of BASE_DEFAULTS) {
-				const fallback = base_value(property);
-				if (fallback !== null && lowered.some(([p, v]) => needed_by.test(`${p}:${gate && v.startsWith(gate) ? v.slice(gate.length) : v}`)))
-					for (const [p, v] of lower(property, fallback, () => {})) add(name!, { pseudo, css: `${p}: ${gate}${v}`, order: -1, ...at });
+				const declared = base_value(property);
+				const fallback = declared ?? (CURRENT_COLOR.has(property) ? current_color() : null);
+				const needs = lowered.some(([p, v]) => {
+					const own = gate && v.startsWith(gate) ? v.slice(gate.length) : v;
+					return needed_by.test(`${p}:${own}`) && !/^0(?:px)?$/.test(own);
+				});
+				if (fallback === null || !needs) continue;
+				if (declared === null) approx(`its \`${property}\` is \`currentColor\`, which GPUI can't follow, so it is the root's text colour`);
+				// On the element outside any state, as `*` sets it, or `hover:border-2` would paint over a `border-red-500` on hover.
+				for (const [p, v] of lower(property, fallback, () => {})) add(name!, { pseudo: null, css: `${p}: ${gate}${v}`, order: -1, ...at });
 			}
 			// A state's variables have to be declared on the element itself, under their state's name.
 			if (pseudo && Object.keys(vars).length > 0) add(name!, { pseudo: null, css: '', vars, order: order++, ...at });
@@ -507,7 +569,7 @@ export function flatten(css: string): TailwindSheet {
 			if (node.type === 'Rule') {
 				if (layer === 'utilities') emit(node, media);
 			} else if (node.type === 'Atrule') {
-				if (node.name === 'layer') walk(children(node), media, node.prelude.trim());
+				if (node.name === 'layer') walk(children(node), media, layer === 'utilities' ? layer : node.prelude.trim());
 				else if (node.name === 'supports') walk(children(node), media, layer);
 				else if (node.name === 'media') {
 					const prelude = media_prelude(node.prelude);
@@ -520,33 +582,30 @@ export function flatten(css: string): TailwindSheet {
 	};
 	walk(ast.children as Node[], [], null);
 
-	// Restore visibility/position only when paired with `hidden` (or a drawer hide translate), so `fixed md:flex` and `invisible md:flex` stay untouched.
-	for (const show of display_show_rules) {
-		for (const hide of hidden_rules) {
-			(sheet.rules[show.name] ??= []).push({
-				classes: [hide.name, show.name],
-				tag: null,
-				pseudo: show.pseudo,
-				css: `visibility: ${show.gate}visible; position: ${show.gate}relative`,
-				order: hide.order + 0.5,
-				...show.at
-			} as ClassRule);
-			dropped.delete(show.name);
+	/**
+	 * A show undoes what an earlier hide set, only beside that hide, so `fixed md:flex` stays untouched; ranked at the show,
+	 * so a later hide (`sm:flex lg:hidden`) still wins where it applies. A position or visibility that another utility gave
+	 * the element (`fixed`, `invisible`) is then put back over that reset by a rule naming all three classes.
+	 */
+	const restore = (shows: Placed[], hides: Placed[], reset: Array<[string, string]>) => {
+		for (const show of shows) {
+			for (const hide of hides) {
+				if (hide.rank > show.rank) continue;
+				const push = (classes: string[], css: string, media: string[], rank: number) =>
+					(sheet.rules[show.name] ??= []).push({ classes, tag: null, pseudo: show.pseudo, css, order: rank, ...(media.length > 0 && { media }) } as ClassRule);
+				push([hide.name, show.name], reset.map(([p, v]) => `${p}: ${show.gate}${v}`).join('; '), show.at.media ?? [], show.rank + 0.5);
+				for (const keep of keepers) {
+					if (keep.pseudo !== null || keep.rank > show.rank || !reset.some(([p]) => p === keep.property)) continue;
+					const media = [...(show.at.media ?? []), ...(keep.at.media ?? [])];
+					const gate = keep.value.startsWith(show.gate) ? '' : show.gate;
+					push([hide.name, show.name, keep.name], `${keep.property}: ${gate}${keep.value}`, media, show.rank + 0.5 + (keep.rank + 1) / (order + 2) / 2);
+				}
+				dropped.delete(show.name);
+			}
 		}
-	}
-	for (const show of show_translates) {
-		for (const hide of hide_translates) {
-			(sheet.rules[show.name] ??= []).push({
-				classes: [hide.name, show.name],
-				tag: null,
-				pseudo: show.pseudo,
-				css: `visibility: ${show.gate}visible`,
-				order: hide.order + 0.5,
-				...show.at
-			} as ClassRule);
-			dropped.delete(show.name);
-		}
-	}
+	};
+	restore(display_shows, display_hides, [['visibility', 'visible'], ['position', 'relative']]);
+	restore(translate_shows, translate_hides, [['visibility', 'visible']]);
 
 	// `space-x-*`/`space-y-*` select the children, which GPUI can't; on a flex container a gap is the same spacing.
 	for (const name of [...dropped]) {
@@ -623,14 +682,19 @@ export function flatten(css: string): TailwindSheet {
 	}
 	for (const ancestor of markers) add(ancestor, { pseudo: null, css: '', vars: { [marker(ancestor)]: '' }, order: -2 });
 
-	sheet.root.push({ vars: { ...initial, ...Object.fromEntries(Object.entries(app).map(([k, v]) => [k, inline(v) ?? v])) } });
+	const resolved = (vars: Record<string, string>) => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, inline(v) ?? v]));
+	sheet.root.push({
+		vars: { ...initial, ...resolved(redeclared), ...resolved(app) },
+		...(Object.keys(app_important).length > 0 && { important: resolved(app_important) })
+	});
+	for (const { media, vars, important } of media_roots)
+		sheet.root.push({ vars: resolved(vars), media, ...(Object.keys(important).length > 0 && { important: resolved(important) }) });
 	sheet.root_style = Object.entries(root_decls)
 		.flatMap(([p, v]) => {
 			const value = inline(v);
-			if (value === null) return [];
-			// The root's `line-height: 1.5` is a ratio of the 16px default.
-			if (p === 'line-height' && /^[\d.]+$/.test(value)) return [[p, `${parseFloat(value) * 16}px`]];
-			return lower(p, value, () => {});
+			// `lower` drops the root's unitless line-height too, which is right here: every text inherits it, and as pixels
+			// it would overlap any larger size, where GPUI's own default is a ratio.
+			return value === null ? [] : lower(p, value, () => {});
 		})
 		.filter(([p]) => !/^(?:min-|max-)?(?:width|height)$/.test(p))
 		.map(([p, v]) => `${p}: ${v}`)
