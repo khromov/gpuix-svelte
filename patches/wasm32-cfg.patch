@@ -1,0 +1,20 @@
+diff --git a/packages/native/src/renderer.rs b/packages/native/src/renderer.rs
+index 6bbab1356..b2e641c0d 100644
+--- a/packages/native/src/renderer.rs
++++ b/packages/native/src/renderer.rs
+@@ -255,6 +255,7 @@ fn scroll_list_item(
+     });
+ }
+ 
++#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+ fn window_content_size(width: f64, height: f64) -> Result<gpui::Size<gpui::Pixels>> {
+     let valid = |value: f64| value > 0.0 && (value as f32).is_finite();
+     if !valid(width) || !valid(height) {
+@@ -7760,6 +7761,7 @@ fn window_state_from_gpui(window: &gpui::Window) -> WindowState {
+     }
+ }
+ 
++#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+ fn parse_resize_edge(edge: &str) -> Result<gpui::ResizeEdge> {
+     match edge {
+         "top" => Ok(gpui::ResizeEdge::Top),

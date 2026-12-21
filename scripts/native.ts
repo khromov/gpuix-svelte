@@ -1,18 +1,21 @@
 /**
- * Builds, packages, installs locally, and publishes `@gpuix-svelte/native` from the pinned
+ * Builds, packages, verifies, installs, and publishes `@gpuix-svelte/native` from the pinned
  * `remorses/gpuix` commit and the patches in `patches/`.
  *
  * Subcommands:
- *   bun scripts/native.ts prepare       [--dir .native-build]
- *   bun scripts/native.ts build         [--dir .native-build] [--target <triple>] [--skip-prepare]
- *   bun scripts/native.ts build-wasm    [--dir .native-build] [--skip-prepare]
- *   bun scripts/native.ts package       [--dir .native-build] [--artifacts <dir>] [--wasm-dir <dir>] [--generated-dir <dir>] [--allow-missing-wasm]
- *   bun scripts/native.ts publish       [--dir .native-build] [--dry-run]
- *   bun scripts/native.ts install-local [--dir .native-build] [--rebuild] [--wasm]
+ *   bun scripts/native.ts prepare          [--dir .native-build]
+ *   bun scripts/native.ts build            [--dir .native-build] [--target <triple>] [--skip-prepare]
+ *   bun scripts/native.ts build-wasm       [--dir .native-build] [--skip-prepare]
+ *   bun scripts/native.ts package          [--dir .native-build] [--artifacts <dir>] [--wasm-dir <dir>] [--generated-dir <dir>] [--pack-dir <dir>] [--allow-missing-wasm]
+ *   bun scripts/native.ts verify-tarballs  <tarballs-dir> [--has-test-renderer]
+ *   bun scripts/native.ts install-tarballs <tarballs-dir>
+ *   bun scripts/native.ts publish          [--dir .native-build | --tarballs <dir>] [--dry-run]
+ *   bun scripts/native.ts install-local    [--dir .native-build] [--rebuild] [--wasm]
  */
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -121,6 +124,28 @@ function repo_dir(baseDir: string): string {
 
 function native_dir(baseDir: string): string {
 	return join(repo_dir(baseDir), 'packages', 'native');
+}
+
+function file_ref(filePath: string): string {
+	return `file:${resolve(filePath).replaceAll('\\', '/')}`;
+}
+
+/** Expected npm tarball filename for a package name and version (`@scope/pkg` -> `scope-pkg-1.2.3.tgz`). */
+function tarball_name(pkgName: string, version: string): string {
+	return `${pkgName.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
+}
+
+/** Maps `@gpuix-svelte/native` and its 4 platform packages to absolute `file:` refs in `tarballsDir`. */
+export function tarball_overrides(tarballsDir: string): Record<string, string> {
+	const dir = resolve(tarballsDir);
+	const names = [CONFIG.packageName, ...CONFIG.targets.map((triple) => `${CONFIG.packageName}-${TARGETS[triple].platformSuffix}`)];
+	const overrides: Record<string, string> = {};
+	for (const name of names) {
+		const tgz = join(dir, tarball_name(name, CONFIG.version));
+		if (!existsSync(tgz)) throw new Error(`Missing native tarball ${tgz}`);
+		overrides[name] = file_ref(tgz);
+	}
+	return overrides;
 }
 
 function rewrite_native_package(repoDir: string, nativeDir: string) {
@@ -256,6 +281,7 @@ function package_all(baseDir: string) {
 	const artifactsArg = arg('--artifacts');
 	const wasmArg = arg('--wasm-dir');
 	const generatedArg = arg('--generated-dir');
+	const packDirArg = arg('--pack-dir');
 	const allowMissingWasm = has('--allow-missing-wasm');
 
 	run('bun', ['install'], dir);
@@ -297,6 +323,7 @@ function package_all(baseDir: string) {
 
 	// Ensure optionalDependencies and each platform package's manifest carry exact version, repo, and public publishConfig.
 	const optionalDependencies: Record<string, string> = {};
+	const platformDirs: string[] = [];
 	for (const triple of CONFIG.targets) {
 		const target = TARGETS[triple];
 		const platformDir = join(pkgDir, 'npm', target.npmDir);
@@ -315,6 +342,7 @@ function package_all(baseDir: string) {
 		platformPkg.publishConfig = { registry: 'https://registry.npmjs.org/', access: 'public' };
 		writeFileSync(platformManifestPath, JSON.stringify(platformPkg, null, 2) + '\n');
 		optionalDependencies[platformPkg.name] = CONFIG.version;
+		platformDirs.push(platformDir);
 	}
 
 	const rootManifestPath = join(pkgDir, 'package.json');
@@ -330,7 +358,113 @@ function package_all(baseDir: string) {
 		}
 	}
 
+	if (packDirArg) {
+		const packDir = resolve(packDirArg);
+		rmSync(packDir, { recursive: true, force: true });
+		mkdirSync(packDir, { recursive: true });
+		for (const pdir of [...platformDirs, pkgDir]) {
+			run('npm', ['pack', '--pack-destination', packDir], pdir);
+		}
+		// Verify all 5 expected tarballs exist.
+		tarball_overrides(packDir);
+		console.log(`[native] packed 5 tarballs into ${packDir}`);
+	}
+
 	console.log(`[native] packaged ${CONFIG.packageName}@${CONFIG.version} with ${Object.keys(optionalDependencies).length} platform packages`);
+}
+
+function verify_tarballs(tarballsDir: string) {
+	const overrides = tarball_overrides(tarballsDir);
+	const hasTestRenderer = has('--has-test-renderer');
+	const scratch = mkdtempSync(join(tmpdir(), 'gpuix-svelte-native-verify-'));
+	try {
+		writeFileSync(
+			join(scratch, 'package.json'),
+			JSON.stringify(
+				{
+					name: 'native-verify',
+					version: '0.0.0',
+					private: true,
+					type: 'module',
+					dependencies: { [CONFIG.packageName]: `>=${CONFIG.version}` },
+					overrides
+				},
+				null,
+				2
+			) + '\n'
+		);
+		run('bun', ['install'], scratch);
+
+		const script = `
+			import { statSync } from 'node:fs';
+			import { createRequire } from 'node:module';
+			const esm = await import(${JSON.stringify(CONFIG.packageName)});
+			const cjs = createRequire(import.meta.url)(${JSON.stringify(CONFIG.packageName)});
+			for (const [label, mod] of [['esm', esm], ['cjs', cjs]]) {
+				const r = new mod.GpuixRenderer();
+				for (const m of ['closeWindow', 'startWindowMove', 'startWindowResize', 'getWindowState']) {
+					if (typeof r[m] !== 'function') throw new Error(label + ' missing ' + m);
+				}
+				for (const call of [
+					() => r.closeWindow(),
+					() => r.startWindowMove(),
+					() => r.startWindowResize('topLeft'),
+					() => r.getWindowState()
+				]) {
+					let threw = false;
+					try { call(); } catch (e) {
+						threw = /GPUI (window|application) is not initialized/.test(e.message);
+					}
+					if (!threw) throw new Error(label + ' expected uninitialized error');
+				}
+				let badEdge = false;
+				try { r.startWindowResize('center'); } catch (e) {
+					badEdge = /Unknown window resize edge: center/.test(e.message);
+				}
+				if (!badEdge) throw new Error(label + ' expected invalid resize edge error');
+			}
+			const host = await import(${JSON.stringify(`${CONFIG.packageName}/host`)});
+			if (typeof host.isUniversalProp !== 'function') throw new Error('missing host.isUniversalProp');
+			if (${JSON.stringify(hasTestRenderer)}) {
+				const t = new esm.TestGpuixRenderer(320, 200);
+				t.applyBatch(JSON.stringify([['createElement', 1, 'text'], ['setText', 1, 'ok'], ['setRoot', 1]]));
+				t.flush();
+				if (t.getAllText()[0] !== 'ok') throw new Error('TestGpuixRenderer text mismatch');
+				t.captureScreenshot('verify.png');
+				if (statSync('verify.png').size === 0) throw new Error('TestGpuixRenderer empty screenshot');
+			}
+			console.log('verify ok (' + (process.versions.bun ? 'bun' : 'node') + ')');
+		`;
+		writeFileSync(join(scratch, 'verify.mjs'), script);
+		run('node', ['verify.mjs'], scratch);
+		run('bun', ['verify.mjs'], scratch);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Installs root workspace dependencies with `@gpuix-svelte/native` and its 4 platform packages
+ * overridden to the local `.tgz` tarballs in `tarballsDir`, then restores `package.json` and
+ * `bun.lock` so the working tree stays clean.
+ */
+function install_tarballs(tarballsDir: string) {
+	const overrides = tarball_overrides(tarballsDir);
+	const manifestPath = join(ROOT, 'package.json');
+	const lockPath = join(ROOT, 'bun.lock');
+	const originalManifest = readFileSync(manifestPath, 'utf8');
+	const originalLock = existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null;
+
+	const pkg = JSON.parse(originalManifest);
+	pkg.overrides = { ...(pkg.overrides ?? {}), ...overrides };
+	writeFileSync(manifestPath, JSON.stringify(pkg, null, '\t') + '\n');
+	try {
+		run('bun', ['install'], ROOT);
+	} finally {
+		writeFileSync(manifestPath, originalManifest);
+		if (originalLock !== null) writeFileSync(lockPath, originalLock);
+	}
+	console.log(`[native] installed workspace dependencies using tarballs from ${resolve(tarballsDir)}`);
 }
 
 function already_published(name: string, version: string): boolean {
@@ -339,8 +473,25 @@ function already_published(name: string, version: string): boolean {
 }
 
 function publish_all(baseDir: string) {
-	const pkgDir = native_dir(baseDir);
 	const dryRun = has('--dry-run');
+	const tarballsArg = arg('--tarballs');
+
+	if (tarballsArg) {
+		const dir = resolve(tarballsArg);
+		const orderedNames = [...CONFIG.targets.map((triple) => `${CONFIG.packageName}-${TARGETS[triple].platformSuffix}`), CONFIG.packageName];
+		for (const name of orderedNames) {
+			const tgz = join(dir, tarball_name(name, CONFIG.version));
+			if (!existsSync(tgz)) throw new Error(`Missing tarball to publish: ${tgz}`);
+			if (!dryRun && already_published(name, CONFIG.version)) {
+				console.log(`[native] ${name}@${CONFIG.version} is already on npm, skipping`);
+				continue;
+			}
+			run('npm', ['publish', tgz, '--access', 'public', ...(dryRun ? ['--dry-run'] : [])], dir);
+		}
+		return;
+	}
+
+	const pkgDir = native_dir(baseDir);
 	const npmDirs = CONFIG.targets.map((triple) => join(pkgDir, 'npm', TARGETS[triple].npmDir));
 
 	for (const dir of npmDirs) {
@@ -371,7 +522,6 @@ function install_local(baseDir: string) {
 	if (has('--wasm')) {
 		build_wasm(baseDir);
 	} else if (!existsSync(join(pkgDir, 'wasm', 'gpuix-web.js'))) {
-		// Copy wasm from an existing `@gpuix/native` in node_modules (if present) so browser tests can run locally without nightly Rust.
 		const fallbackWasm = [
 			join(ROOT, 'node_modules', '@gpuix', 'native', 'wasm'),
 			join(ROOT, '..', '..', '..', 'node_modules', '@gpuix', 'native', 'wasm')
@@ -382,7 +532,6 @@ function install_local(baseDir: string) {
 		}
 	}
 
-	// Stage `@gpuix-svelte/native` and its host platform package in node_modules/@gpuix-svelte/.
 	const scopeDir = join(ROOT, 'node_modules', '@gpuix-svelte');
 	const mainDest = join(scopeDir, 'native');
 	const platformName = `native-${target.platformSuffix}`;
@@ -406,7 +555,6 @@ function install_local(baseDir: string) {
 	if (existsSync(join(pkgDir, 'wasm'))) {
 		cpSync(join(pkgDir, 'wasm'), join(mainDest, 'wasm'), { recursive: true });
 	}
-	// Ensure runtime dependencies (eventsource-parser, zod) are resolvable from mainDest.
 	for (const dep of Object.keys(rootPkg.dependencies ?? {})) {
 		const fromNative = join(repo_dir(baseDir), 'node_modules', dep);
 		const intoMain = join(mainDest, 'node_modules', dep);
@@ -434,29 +582,43 @@ function install_local(baseDir: string) {
 	console.log(`[native] installed ${CONFIG.packageName}@${CONFIG.version} + ${platformPkg.name} into node_modules/@gpuix-svelte/`);
 }
 
-const command = process.argv[2];
-const baseDir = resolve(arg('--dir') ?? join(ROOT, '.native-build'));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	const command = process.argv[2];
+	const baseDir = resolve(arg('--dir') ?? join(ROOT, '.native-build'));
 
-switch (command) {
-	case 'prepare':
-		prepare(baseDir);
-		break;
-	case 'build':
-		build(baseDir);
-		break;
-	case 'build-wasm':
-		build_wasm(baseDir);
-		break;
-	case 'package':
-		package_all(baseDir);
-		break;
-	case 'publish':
-		publish_all(baseDir);
-		break;
-	case 'install-local':
-		install_local(baseDir);
-		break;
-	default:
-		console.error('Usage: bun scripts/native.ts <prepare|build|build-wasm|package|publish|install-local> [options]');
-		process.exit(1);
+	switch (command) {
+		case 'prepare':
+			prepare(baseDir);
+			break;
+		case 'build':
+			build(baseDir);
+			break;
+		case 'build-wasm':
+			build_wasm(baseDir);
+			break;
+		case 'package':
+			package_all(baseDir);
+			break;
+		case 'verify-tarballs': {
+			const tarballsDir = process.argv[3];
+			if (!tarballsDir) throw new Error('Usage: bun scripts/native.ts verify-tarballs <tarballs-dir> [--has-test-renderer]');
+			verify_tarballs(tarballsDir);
+			break;
+		}
+		case 'install-tarballs': {
+			const tarballsDir = process.argv[3];
+			if (!tarballsDir) throw new Error('Usage: bun scripts/native.ts install-tarballs <tarballs-dir>');
+			install_tarballs(tarballsDir);
+			break;
+		}
+		case 'publish':
+			publish_all(baseDir);
+			break;
+		case 'install-local':
+			install_local(baseDir);
+			break;
+		default:
+			console.error('Usage: bun scripts/native.ts <prepare|build|build-wasm|package|verify-tarballs|install-tarballs|publish|install-local> [options]');
+			process.exit(1);
+	}
 }

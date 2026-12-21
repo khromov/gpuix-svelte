@@ -150,7 +150,8 @@ packages `@gpuix-svelte/native-darwin-arm64`, `@gpuix-svelte/native-linux-x64-gn
 `@gpuix-svelte/native-win32-x64-msvc` and `@gpuix-svelte/native-win32-arm64-msvc`). Rather than
 vendoring the upstream Rust codebase, [`patches/upstream.json`](../patches/upstream.json) pins a
 `remorses/gpuix` commit and lists the git patches in [`patches/`](../patches/) applied on top of it
-(currently `gpuix-pr-157.patch`, adding client-side window chrome controls).
+(`gpuix-pr-157.patch` for client-side window chrome controls, plus `wasm32-cfg.patch` for browser
+`wasm32` builds).
 
 [`scripts/native.ts`](../scripts/native.ts) drives both local builds and CI:
 
@@ -164,13 +165,17 @@ Local Rust compilation requires the toolchain channel pinned in upstream `rust-t
 (1.97.1). On macOS with Xcode 26+, run `xcodebuild -downloadComponent MetalToolchain` once so
 `gpui_apple` can compile Metal shaders.
 
-[`.github/workflows/native.yml`](../.github/workflows/native.yml) cross-compiles all four desktop
-targets plus the browser WebAssembly build (`wasm32-unknown-unknown` with `wasm-bindgen`), smoke
-tests every binary on Node and Bun, assembles the npm packages, and publishes to npm on pushes to
-`main` (or via `workflow_dispatch` with `publish: true`). Publishing uses npm OIDC trusted
-publishing (matching `release.yml`, with `NPM_TOKEN` as an optional fallback for first-time package
-creation); configure trusted publishing on npmjs.com for `@gpuix-svelte/native` and its four
-platform packages naming `native.yml`.
+[`.github/workflows/_build-native.yml`](../.github/workflows/_build-native.yml) cross-compiles all
+four desktop targets plus the browser WebAssembly build (`wasm32-unknown-unknown` with
+`wasm-bindgen`), packs the five npm tarballs, and smoke-tests them on all four platforms under Node
+and Bun. [`.github/workflows/test.yml`](../.github/workflows/test.yml) invokes it automatically
+whenever `@gpuix-svelte/native` at the pinned version is not yet on npm or a PR modifies `patches/`
+or `scripts/native.ts`, then runs the entire `gpuix-svelte` test, compile and consumer matrix
+against those built tarballs. [`.github/workflows/native.yml`](../.github/workflows/native.yml)
+publishes the verified tarballs on pushes to `main` (or via `workflow_dispatch` with `publish: true`)
+using npm OIDC trusted publishing (matching `release.yml`, with `NPM_TOKEN` as an optional fallback
+for first-time package creation); configure trusted publishing on npmjs.com for
+`@gpuix-svelte/native` and its four platform packages naming `native.yml`.
 
 ## Releasing
 

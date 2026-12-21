@@ -13,6 +13,7 @@
 		"aarch64-pc-windows-msvc"
 	],
 	"patches": [
-		"gpuix-pr-157.patch"
+		"gpuix-pr-157.patch",
+		"wasm32-cfg.patch"
 	]
 }
