@@ -1105,7 +1105,9 @@ So colour and image cascade as `backgroundColor` and an internal `backgroundImag
 `create_root` ships a `rootStyle` without `build_style`. `parse_css_text` itself never resolves,
 because compiled rules and the per-rule cache hold its output. `flex-basis: auto` is GPUI's default
 with no value to send, so it parses as `flexBasis: undefined`, which `merge` copies over an earlier
-basis and `JSON.stringify` leaves out. A value
+basis and `JSON.stringify` leaves out. A variable declared `initial` is CSS's guaranteed-invalid
+value: `resolve_var` reads it as unset, but `flush_var_warnings` finds it declared, which is how the
+Tailwind bridge's `dark:` markers stay quiet outside their class. A value
 that fails is dropped with a one-time warning per property. `supports_declaration` runs the same
 checks quietly, plus native's keyword lists (`KEYWORDS`), which is how `gpuix-svelte/tailwind`
 decides what to report as dropped without a table of its own. A trailing `!important` is stripped
@@ -1120,7 +1122,13 @@ and `vh`/`vw` because a class rule is parsed at compile time and nothing re-reso
 **`css-values.ts`** does no colour arithmetic: native parses colours with csscolorparser 0.8.3, which
 reads every CSS Color 4 function but `color()` (it paints nothing; seen in a headless render), and
 relative colour syntax, for colour keys, shadows and gradient stops alike, so colours ship as
-written. Shadows ship in reverse, since native paints the last on top and CSS the first. Native has no `color-mix()`, and the one Tailwind writes,
+written. Shadows ship in reverse, since native paints the last on top and CSS the first. Two
+gradient quirks are native's, in GPUI's shaders, and no value sent from here undoes them: both
+renderers stretch the angle to the box's shape (so a corner can't be exact without the layout), and
+the DirectX shader has `linear_to_srgb` and `srgb_to_linear` swapped, so on Windows an `in oklab`
+gradient comes out darker between its stops (black to white is 3 of 255 halfway; measured on a
+Windows machine, matching the model of that shader within the dither). `test:tailwind`'s gradient
+check compares channels rather than levels for that reason. Native has no `color-mix()`, and the one Tailwind writes,
 a colour mixed with `transparent`, is that colour with its alpha scaled in any space, so it becomes
 `oklab(from X l a b / calc(alpha * p))` (native's relative `calc()` takes one operator, and no
 percentages); any other mix is dropped with a warning. Math goes through `@csstools/css-calc`, so it

@@ -307,6 +307,8 @@ const cyclic = new Set<Resolving>();
  */
 function resolve_var(name: string, from: Scope | null): string | undefined {
 	const [value, at] = declared(name, from);
+	// `initial` is CSS's guaranteed-invalid value: unset for `var()`, but declared, so the commit warns about nothing.
+	if (value !== undefined && /^\s*initial\s*$/i.test(value)) return undefined;
 	if (value === undefined || !value.includes('var(')) return value;
 
 	const index = resolving.findIndex((entry) => entry[0] === name && entry[1] === at);

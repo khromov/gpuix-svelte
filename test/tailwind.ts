@@ -16,6 +16,7 @@ import * as tailwind_dom from '../src/tailwind-dom.ts';
 import { decode_png } from '../src/app-bundle.ts';
 import { hasTestGpuixRenderer } from '@gpuix/native';
 import { build_style, type GpuiStyle } from 'gpuix-svelte';
+import { flush_var_warnings } from '../src/style.ts';
 import { check, finish } from 'gpuix-svelte/test';
 
 const CSS = `@import 'tailwindcss';
@@ -200,6 +201,20 @@ check('an explicit display wins over the flex column', style_of(s, 'grid space-y
 check('from its own value, with no gap utility in the sources, including rem', [style_of(s, 'space-y-1.5'), style_of(s, 'space-x-[3px]'), style_of(s, 'space-x-[1rem]')], [{ display: 'flex', flexDirection: 'column', rowGap: 6 }, { columnGap: 3 }, { columnGap: 16 }]);
 check("the html and body styles become the root style, dropping sizes, the line-height ratio and Tailwind's system font stack, all left to GPUI", s.root_style, 'background-color: var(--background); color: var(--foreground)');
 check('dark: applies to descendants inside .dark only', [style_of(s, 'dark:bg-red-500'), style_of(s, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
+const heard: string[] = [];
+const warn_before = console.warn;
+console.warn = (message) => heard.push(String(message));
+try {
+	style_of(s, 'dark:bg-red-500');
+	const unset = build_style({ style: 'color: var(--g); background-color: var(--g, red)' }, [], { vars: new Map([['g', 'initial']]), parent: null });
+	flush_var_warnings();
+	const quiet = heard.length;
+	build_style({ style: 'color: var(--never-declared)' });
+	flush_var_warnings();
+	check("a variable declared initial is unset for var() but declared, so dark:'s marker warns nothing outside .dark, while an undeclared one does", [s.root[0].vars['tw-in-dark'], unset, quiet, heard.length], ['initial', { backgroundColor: 'red' }, 0, 1]);
+} finally {
+	console.warn = warn_before;
+}
 const where_dark = await sheet(['dark', 'dark:bg-red-500'], `@import 'tailwindcss';\n@custom-variant dark (&:where(.dark, .dark *));`);
 check('Tailwind documented :where(.dark, .dark *) variant works', [style_of(where_dark, 'dark:bg-red-500'), style_of(where_dark, 'dark:bg-red-500', { dark: true }).backgroundColor], [{}, 'oklch(63.7% .237 25.331)']);
 check('what GPUI cannot match is reported', ['mx-auto', 'group-hover:flex', 'data-[state=open]:flex', 'transition', 'translate-x-1', 'hover:from-red-500', 'rounded-tl-[50%]', 'h-[.5vh]', 'w-[50dvw]'].every((name) => s.dropped.includes(name)), true);
@@ -363,4 +378,4 @@ if (mounted) {
 	}
 } else console.log('tailwind: no TestGpuixRenderer here, so the mounted checks are skipped');
 
-finish('tailwind', mounted ? 77 : 68);
+finish('tailwind', mounted ? 78 : 69);

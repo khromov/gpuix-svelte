@@ -91,7 +91,7 @@
 	}
 </script>
 
-<div class={['flex min-h-full size-full flex-col gap-5 bg-background p-6 text-foreground', dark && 'dark']} testid="app">
+<div class={['flex min-h-full size-full flex-col gap-5 overflow-y-auto bg-background p-6 text-foreground', dark && 'dark']} testid="app">
 	<div class="flex flex-row items-center justify-between gap-4">
 		<div class="flex flex-row items-center gap-3 min-w-0">
 			<div class="text-xl font-semibold truncate">Release Board</div>
@@ -150,7 +150,7 @@
 		</div>
 	</div>
 
-	<div class="flex flex-1 flex-col gap-4 md:flex-row min-h-0">
+	<div class="flex flex-col gap-4 md:flex-1 md:flex-row md:min-h-0">
 		<div class="flex flex-col gap-3 md:w-1/2 min-w-0">
 			<div class="flex flex-row items-center justify-between gap-2">
 				<div class="text-sm font-semibold">Tasks</div>

@@ -684,7 +684,8 @@ export function flatten(css: string): TailwindSheet {
 
 	const resolved = (vars: Record<string, string>) => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, inline(v) ?? v]));
 	sheet.root.push({
-		vars: { ...initial, ...resolved(redeclared), ...resolved(app) },
+		// An ancestor variant's marker is unset outside its class on purpose, which `initial` says without a warning.
+		vars: { ...initial, ...Object.fromEntries([...markers].map((ancestor) => [marker(ancestor), 'initial'])), ...resolved(redeclared), ...resolved(app) },
 		...(Object.keys(app_important).length > 0 && { important: resolved(app_important) })
 	});
 	for (const { media, vars, important } of media_roots)

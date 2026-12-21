@@ -54,9 +54,14 @@ work for class rules, which are translated the same way.
   current colour to hand it.
 - `background` or `background-image` as a `linear-gradient()`: an angle or `to <side>`, an optional
   `in oklab` / `in srgb`, and its stops. GPUI paints two stops, so with more, the first and last are
-  kept and a warning says how many went. A corner (`to top right`) is read as 45° whatever the box's
-  shape. GPUI paints one fill, so a gradient takes the place of the `background-color` under it, and
-  `background-image: none` brings the colour back.
+  kept and a warning says how many went. GPUI stretches the angle to the box's shape, so on a box that
+  isn't square, any direction but a side's runs differently than in a browser: a corner
+  (`to bottom right`) is read as 45° and then stretched, which on a 293×122 box puts the other two
+  corners at 16% and 84% rather than halfway. On Windows, native 0.11 paints an `in oklab` gradient
+  (Tailwind's `bg-linear-*` default) darker between its stops than macOS does, black to white
+  reaching 3 of 255 halfway rather than 100, because its DirectX shader has two sRGB conversions
+  the wrong way round; `in srgb` matches. GPUI paints one fill, so a gradient takes the place of the
+  `background-color` under it, and `background-image: none` brings the colour back.
 - `display: flex | grid` and the flexbox properties, `position: absolute`,
   `overflow: hidden | scroll | auto`, `opacity`, `cursor`, `white-space`, `text-overflow`,
   `font-size`, `font-family`, `font-weight`, `text-align`, `text-decoration` and
@@ -421,8 +426,9 @@ A variable declared on an element, in a class rule or its inline `style`, belong
 and to everything inside it, child components included. There it outranks `:root` and
 `set_css_vars()`, an `!important` declaration in `:root` too, and where two elements around a
 reader declare the same variable, the nearer one wins. That is a browser's inheritance, so the DOM
-build draws the same thing. The cards below borrow `--panel`, `--ink` and `--raised` from the
-palette above and set a `--tint` of their own:
+build draws the same thing. A variable declared `initial` is unset, as in CSS: `var()` takes its
+fallback or drops the declaration, and no warning says it is undefined. The cards below borrow
+`--panel`, `--ink` and `--raised` from the palette above and set a `--tint` of their own:
 
 ```svelte demo scoped
 <script>
@@ -656,8 +662,8 @@ How the rest of this page applies to Tailwind:
 - A variant whose selector is an ancestor class (`dark:` through `@custom-variant dark (&:is(.dark *))`
   or Tailwind's `@custom-variant dark (&:where(.dark, .dark *))`) works inside an element with that
   class, and in both forms on the `.dark` element itself, which a browser does only for the
-  `:where(.dark, .dark *)` one. Outside it the
-  declaration reads an unset variable, so the renderer warns once that `--tw-in-dark` is not defined.
+  `:where(.dark, .dark *)` one. Outside it the declaration reads a marker variable that `:root`
+  declares `initial`, so it drops quietly.
 - Every other variant needs a selector GPUI can't match and is dropped: `group-*`, `peer-*`, `data-*`,
   `aria-*`, `has-*`, `first:`/`last:`/`odd:`, `disabled:`, `placeholder:`, `*:`, `[&_svg]:`, `before:`/`after:`.
 - `hidden` is `visibility: hidden` with `position: absolute`, so it paints nothing and takes no room: GPUI has
