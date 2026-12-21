@@ -434,7 +434,7 @@ function verify_tarballs(tarballsDir: string) {
 			import { createRequire } from 'node:module';
 			import { dirname, join } from 'node:path';
 			const req = createRequire(import.meta.url);
-			const pkgDir = dirname(req.resolve(${JSON.stringify(`${CONFIG.packageName}/package.json`)}));
+			const pkgDir = dirname(req.resolve(${JSON.stringify(CONFIG.packageName)}));
 			for (const rel of ['browser.mjs', 'wasm/gpuix-web.js', 'wasm/gpuix-web.d.ts', 'wasm/gpuix-web_bg.wasm']) {
 				if (!existsSync(join(pkgDir, rel))) throw new Error('missing ' + rel + ' in installed tarball');
 			}
