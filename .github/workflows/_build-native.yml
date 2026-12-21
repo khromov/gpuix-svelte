@@ -215,6 +215,7 @@ jobs:
         with:
           name: native-tarballs
           path: .native-tarballs/*.tgz
+          include-hidden-files: true
           if-no-files-found: error
 
   verify:
