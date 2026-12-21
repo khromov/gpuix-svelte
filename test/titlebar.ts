@@ -15,7 +15,7 @@ const { native, unmount: unmount_titled } = mount_headless(Titled, { titlebar: '
 
 const bar = () => tree().children?.[0] as TreeNode;
 const buttons = () => bar().children?.filter((c) => c.events?.includes('click')) ?? [];
-const handles = () => (tree().children?.slice(2) ?? []) as TreeNode[];
+const handles = () => (tree().children ?? []).filter((c) => c.events?.includes('mouseDown'));
 const labels = () =>
 	Object.values(a11y().nodes ?? {})
 		.map((n) => n.aria?.label)
@@ -29,7 +29,7 @@ set_window_title('Renamed');
 settle();
 check('set_window_title updates the bar', all_text().includes('Renamed') && !all_text().includes('My app'), true);
 
-const [minimize, maximize, close] = buttons();
+const [minimize, maximize] = buttons();
 click(minimize);
 click(maximize);
 check('minimise and maximise are no-ops headlessly', all_text().includes('app body'), true);
@@ -103,8 +103,8 @@ check('resize handles start window resize for all 8 edges', asked, [
 	'resize:bottomLeft'
 ]);
 
-// Updating from WindowState hides tiled handles and unsupported controls, hides all handles in fullscreen or
-// server decorations, and restores controls when returning to server decorations.
+// Updating from WindowState removes tiled handles and unsupported controls from the tree, removes all chrome
+// in fullscreen, and restores controls while keeping resize handles removed under server decorations.
 update_titlebar_state({
 	decorations: 'client',
 	tiling: { top: true, right: false, bottom: false, left: true },
@@ -114,13 +114,13 @@ update_titlebar_state({
 	active: true
 });
 settle();
-const hidden_edges = handles().map((h) => h.style?.display === 'none');
 check(
-	'update_titlebar_state hides tiled handles and unsupported control buttons',
-	[hidden_edges, buttons()[0]?.style?.display === 'none', buttons()[1]?.style?.display !== 'none'],
-	[[true, false, true, false, true, true, false, true], true, true]
+	'update_titlebar_state unmounts tiled handles and unsupported control buttons',
+	[handles().length, labels()],
+	[3, ['Maximize window', 'Close window']]
 );
 
+const body_y_with_bar = bounds(find_text('app body')!)?.y ?? 0;
 update_titlebar_state({
 	decorations: 'client',
 	tiling: { top: false, right: false, bottom: false, left: false },
@@ -131,9 +131,9 @@ update_titlebar_state({
 });
 settle();
 check(
-	'fullscreen hides the title bar and all resize handles',
-	[bar().style?.display === 'none', handles().every((h) => h.style?.display === 'none')],
-	[true, true]
+	'fullscreen unmounts the title bar and all resize handles so the app reclaims the top 34px',
+	[all_text().includes('Renamed'), labels(), handles().length, body_y_with_bar - (bounds(find_text('app body')!)?.y ?? 0)],
+	[false, [], 0, 34]
 );
 
 update_titlebar_state({
@@ -146,18 +146,19 @@ update_titlebar_state({
 });
 settle();
 check(
-	'server decorations hide resize handles and restore control buttons on forced titlebar',
-	[handles().every((h) => h.style?.display === 'none'), buttons()[0]?.style?.display !== 'none', buttons()[1]?.style?.display !== 'none'],
-	[true, true, true]
+	'server decorations keep resize handles unmounted and restore control buttons on forced titlebar',
+	[all_text().includes('Renamed'), handles().length, labels(), bounds(find_text('app body')!)?.y],
+	[true, 0, ['Minimize window', 'Maximize window', 'Close window'], body_y_with_bar]
 );
 
-click(close);
-check('close unmounts the app', all_text().includes('app body'), false);
+const remounted_close = buttons()[2]!;
+click(remounted_close);
+check('close unmounts the app after remounting the bar', all_text().includes('app body'), false);
 
 const warn = console.warn;
 const warnings: string[] = [];
 console.warn = (message) => warnings.push(String(message));
-click(close);
+click(remounted_close);
 await unmount_titled();
 console.warn = warn;
 check('a second close, or unmount() after one, unmounts nothing twice', warnings, []);
@@ -234,13 +235,19 @@ Object.assign(wayland_seeded, {
 });
 render(Titled, { title: 'Dynamic Wayland' });
 settle();
-const initially_hidden = bar().style?.display === 'none';
+const initially_hidden = !all_text().includes('Dynamic Wayland') && buttons().length === 0 && handles().length === 0;
 current_decorations = 'client';
-for (let waited = 0; waited < 1000 && bar().style?.display === 'none'; waited += 25) await wait(25);
-const shown_after_client = bar().style?.display !== 'none';
+for (let waited = 0; waited < 1000 && buttons().length === 0; waited += 25) {
+	await wait(25);
+	settle();
+}
+const shown_after_client = all_text().includes('Dynamic Wayland') && buttons().length === 3 && handles().length === 8;
 current_decorations = 'server';
-for (let waited = 0; waited < 1000 && bar().style?.display !== 'none'; waited += 25) await wait(25);
-const hidden_again = bar().style?.display === 'none';
+for (let waited = 0; waited < 1000 && buttons().length > 0; waited += 25) {
+	await wait(25);
+	settle();
+}
+const hidden_again = !all_text().includes('Dynamic Wayland') && buttons().length === 0 && handles().length === 0;
 // Remounting with titlebar: false stops the watcher.
 render(Titled, { title: 'Dynamic Wayland', titlebar: false });
 settle();

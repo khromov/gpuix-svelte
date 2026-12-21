@@ -388,7 +388,7 @@ let stop_state: (() => void) | null = null;
 let last_state: WindowState | null = null;
 
 /** Polls `getWindowState` every 100 ms while at least one watcher is active; shared by `window_state` and the built-in titlebar. */
-export function watch_window_state(callback: (state: WindowState) => void): () => void {
+export function watch_window_state(callback: (state: WindowState) => void, initial?: WindowState | null): () => void {
 	const unsubscribe = () => {
 		state_watchers.delete(callback);
 		if (state_watchers.size > 0) return;
@@ -398,7 +398,7 @@ export function watch_window_state(callback: (state: WindowState) => void): () =
 	};
 	state_watchers.add(callback);
 	if (stop_state === null) {
-		last_state = read_window_state();
+		last_state = initial !== undefined ? (initial ?? normalize_window_state(DEFAULT_WINDOW_STATE)) : read_window_state();
 		// Assign `stop_state` before invoking `callback` so a re-entrant subscription shares the one timer.
 		const timer = setInterval(() => {
 			const next = read_window_state();
@@ -414,11 +414,13 @@ export function watch_window_state(callback: (state: WindowState) => void): () =
 		}, 100);
 		stop_state = () => clearInterval(timer);
 	}
-	try {
-		callback(last_state!);
-	} catch (error) {
-		unsubscribe();
-		throw error;
+	if (initial === undefined) {
+		try {
+			callback(last_state!);
+		} catch (error) {
+			unsubscribe();
+			throw error;
+		}
 	}
 	return unsubscribe;
 }

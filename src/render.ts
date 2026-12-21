@@ -111,8 +111,6 @@ export function next_frame(): Promise<void> {
 }
 
 function start_automation(native: GpuixRenderer) {
-	// stdout is the wire from here on, and a stray write without a newline would swallow the next frame.
-	console.log = console.info = console.debug = console.error.bind(console);
 	// A computed specifier keeps bundlers from pulling the server, and zod with it, into the web build.
 	const server = './automation-server.ts';
 	import(server).then(
@@ -365,8 +363,10 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 		const set_icon = typeof process !== 'undefined' && process.env.GPUIX_APP_ICON && built && !terminal ? linux_icon(window_options.appId, built.name) : null;
 		slot.native.init(window_options);
 		set_icon?.();
-		// Spelled out, not read through env() or a local const, so build()'s define folds the branch and its import away.
-		if (typeof process !== 'undefined' && process.env.GPUIX_AUTOMATION && process.env.GPUIX_AUTOMATION !== '0') start_automation(slot.native);
+		// stdout is the wire under automation, so redirect before the mount logs below.
+		if (typeof process !== 'undefined' && process.env.GPUIX_AUTOMATION && process.env.GPUIX_AUTOMATION !== '0') {
+			console.log = console.info = console.debug = console.error.bind(console);
+		}
 		console.log('[gpuix-svelte] created native window');
 	}
 
@@ -425,7 +425,7 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 	const { root, target } = create_window_root(rootStyle, focus_dim_on_render(keyboardFocusDim, slot.focus_dim, created), bar);
 	if (bar && has_window_state) {
 		if (initial_state) update_titlebar_state(initial_state);
-		slot.stop_titlebar = watch_window_state(update_titlebar_state);
+		slot.stop_titlebar = watch_window_state(update_titlebar_state, initial_state);
 	}
 	slot.focus_dim = keyboardFocusDim ?? false;
 	// Queued after `setRoot`, so the tree is never rootless mid-batch — on
@@ -443,6 +443,12 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 	commit();
 
 	if (!slot.loop) slot.loop = start_frame_loop(slot.native, IDLE_FRAME_MS, () => unmount_host(slot));
+
+	// Start serving automation only after the initial tree has committed and the frame loop is running.
+	// Spelled out, not read through env() or a local const, so build()'s define folds the branch and its import away.
+	if (created && typeof process !== 'undefined' && process.env.GPUIX_AUTOMATION && process.env.GPUIX_AUTOMATION !== '0') {
+		start_automation(slot.native);
+	}
 
 	// A window can't be inspected from a terminal but a PNG can, and Preview.app
 	// reloads on write, so this doubles as a live view.

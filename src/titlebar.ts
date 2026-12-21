@@ -85,24 +85,36 @@ export interface TitlebarSpec {
 }
 
 interface TitlebarRefs {
+	root: ShadowNode;
+	target: ShadowNode;
 	bar: ShadowNode;
 	title_text: ShadowNode;
 	minimize_button: ShadowNode;
 	maximize_button: ShadowNode;
+	close_button: ShadowNode;
 	handles: Array<{ spec: ResizeHandleSpec; node: ShadowNode }>;
 	dynamic: boolean;
 	can_maximize: boolean;
+	reset_drag(): void;
 }
 
 let active_bar: TitlebarRefs | null = null;
 
 const native = () => get_native() as WindowNative | null;
 
-function element(name: string, style: string, parent: ShadowNode): ShadowNode {
+function element(name: string, style: string, parent: ShadowNode | null): ShadowNode {
 	const n = renderer.createElement(name);
 	renderer.setAttribute(n, 'style', style);
-	renderer.insert(parent, n, null);
+	if (parent) renderer.insert(parent, n, null);
 	return n;
+}
+
+function set_mounted(parent: ShadowNode, node: ShadowNode, mounted: boolean, anchor: ShadowNode | null) {
+	if (mounted) {
+		if (node.parent !== parent) renderer.insert(parent, node, anchor);
+	} else if (node.parent !== null) {
+		renderer.remove(node);
+	}
 }
 
 function button(bar: ShadowNode, label: string, icon: string, hover: string, action: () => void): ShadowNode {
@@ -128,19 +140,25 @@ export function clear_titlebar() {
 /** Updates bar visibility, resize handles and platform-supported controls from a `getWindowState()` snapshot. */
 export function update_titlebar_state(state: WindowState) {
 	if (!active_bar) return;
+	// GPUI's style engine ignores `display: none`, so hidden chrome must be removed from the shadow tree
+	// (and re-inserted on demand) to drop its layout box, hitboxes and accessibility nodes.
 	const show_bar = !state.fullscreen && (!active_bar.dynamic || state.decorations === 'client');
-	renderer.setAttribute(active_bar.bar, 'style', show_bar ? BAR : `${BAR}; display: none`);
+	if (!show_bar) active_bar.reset_drag();
+	set_mounted(active_bar.root, active_bar.bar, show_bar, active_bar.target);
+
+	const show_min = state.decorations !== 'client' || state.controls.minimize;
+	const show_max = state.decorations !== 'client' || state.controls.maximize;
+	active_bar.can_maximize = show_max;
+	set_mounted(active_bar.bar, active_bar.maximize_button, show_max, active_bar.close_button);
+	set_mounted(
+		active_bar.bar,
+		active_bar.minimize_button,
+		show_min,
+		active_bar.maximize_button.parent === active_bar.bar ? active_bar.maximize_button : active_bar.close_button
+	);
+
 	for (const { spec, node } of active_bar.handles) {
-		renderer.setAttribute(node, 'style', spec.hidden(state) ? `${spec.style}; display: none` : spec.style);
-	}
-	if (state.decorations === 'client') {
-		active_bar.can_maximize = state.controls.maximize;
-		renderer.setAttribute(active_bar.minimize_button, 'style', state.controls.minimize ? BUTTON : `${BUTTON}; display: none`);
-		renderer.setAttribute(active_bar.maximize_button, 'style', state.controls.maximize ? BUTTON : `${BUTTON}; display: none`);
-	} else {
-		active_bar.can_maximize = true;
-		renderer.setAttribute(active_bar.minimize_button, 'style', BUTTON);
-		renderer.setAttribute(active_bar.maximize_button, 'style', BUTTON);
+		set_mounted(active_bar.root, node, !spec.hidden(state), null);
 	}
 }
 
@@ -158,7 +176,7 @@ export function create_window_root(
 
 	const visible = titlebar.visible !== false;
 	const root = create_root(COLUMN, keyboard_focus_dim);
-	const bar = element('div', visible ? BAR : `${BAR}; display: none`, root);
+	const bar = element('div', BAR, visible ? root : null);
 	renderer.setAttribute(bar, 'hitbox', 'self');
 
 	// Separate drag surface beside the buttons so GPUI's mousedown+mousemove pointer capture
@@ -171,7 +189,7 @@ export function create_window_root(
 
 	const minimize_button = button(bar, 'Minimize window', MINIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.minimizeWindow?.());
 	const maximize_button = button(bar, 'Maximize window', MAXIMIZE, 'var(--titlebar-hover, #262626)', () => native()?.zoomWindow?.());
-	button(bar, 'Close window', CLOSE, 'var(--titlebar-close, #ff6166)', titlebar.on_close);
+	const close_button = button(bar, 'Close window', CLOSE, 'var(--titlebar-close, #ff6166)', titlebar.on_close);
 
 	// Start an OS-driven move on the first pointer move while the primary button is held,
 	// rather than on mousedown, so double-clicking the bar still maximises it.
@@ -201,14 +219,28 @@ export function create_window_root(
 	renderer.insert(root, target, null);
 
 	const handles = RESIZE_HANDLES.map((spec) => {
-		const node = element('div', visible ? spec.style : `${spec.style}; display: none`, root);
+		const node = element('div', spec.style, visible ? root : null);
 		renderer.addEventListener(node, 'mousedown', (e: GpuixEvent) => {
 			if (e.button === undefined || e.button === 0) native()?.startWindowResize?.(spec.edge);
 		});
 		return { spec, node };
 	});
 
-	active_bar = { bar, title_text, minimize_button, maximize_button, handles, dynamic: Boolean(titlebar.dynamic), can_maximize: true };
+	active_bar = {
+		root,
+		target,
+		bar,
+		title_text,
+		minimize_button,
+		maximize_button,
+		close_button,
+		handles,
+		dynamic: Boolean(titlebar.dynamic),
+		can_maximize: true,
+		reset_drag: () => {
+			pressing = false;
+		}
+	};
 	return { root, target };
 }
 
