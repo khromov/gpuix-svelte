@@ -65,7 +65,7 @@ jobs:
 
       - name: Install Metal toolchain
         if: contains(matrix.settings.target, 'apple-darwin')
-        run: xcodebuild -downloadComponent MetalToolchain
+        run: xcrun --find metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
       - name: Configure Windows ARM64 Clang
         if: matrix.settings.target == 'aarch64-pc-windows-msvc'
