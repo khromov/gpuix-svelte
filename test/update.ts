@@ -1084,9 +1084,10 @@ sidecars.addFile('ok/._junk', Buffer.from('x'));
 sidecars.addFile('ok/file', Buffer.from('x'));
 sidecars.writeZip(join(scratch, 'sidecars.zip'));
 check("Apple's sidecars are skipped", [extract_zip(join(scratch, 'sidecars.zip'), join(scratch, 'sidecars-out')), readdirSync(join(scratch, 'sidecars-out')), readdirSync(join(scratch, 'sidecars-out', 'ok'))], [1, ['ok'], ['file']]);
-// Random bytes don't deflate, so the entry is stored and a flipped data byte is a CRC error, not a zlib one.
+// Stored, so a flipped data byte is a CRC error: zlib Huffman-codes 64 random bytes now and then (8% of entries in Bun on Windows), and a flip there fails to inflate instead.
 const stored = new AdmZip();
 stored.addFile('f', randomBytes(64));
+stored.getEntry('f')!.header.method = 0;
 const corrupt = stored.toBuffer();
 corrupt[30 + 1 + 10] ^= 0xff;
 writeFileSync(join(scratch, 'corrupt.zip'), corrupt);
