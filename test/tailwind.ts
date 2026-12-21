@@ -343,9 +343,10 @@ if (mounted) {
 		check('light card paints white and dark card paints black', [card_px[0] > 240 && card_px[1] > 240 && card_px[2] > 240, dark_px[0] < 15 && dark_px[1] < 15 && dark_px[2] < 15], [true, true]);
 
 		const grad = bounds('grad-box');
-		const grad_left = at(grad.x + 6, grad.y + grad.height / 2);
-		const grad_right = at(grad.x + grad.width - 6, grad.y + grad.height / 2);
-		check('linear-gradient paints red on the left and blue on the right', [grad_left[0] > 200 && grad_left[2] < 60, grad_right[2] > 200 && grad_right[0] < 60], [true, true]);
+		const grad_left = at(grad.x + 3, grad.y + grad.height / 2);
+		const grad_right = at(grad.x + grad.width - 3, grad.y + grad.height / 2);
+		// Channels against each other, not a level: DirectX paints an oklab gradient darker than Metal (203 against 242 of red, 5% in).
+		check('linear-gradient paints red on the left and blue on the right', [grad_left[0] - grad_left[2] > 150, grad_right[2] - grad_right[0] > 150], [true, true]);
 
 		const canvas = bounds('canvas');
 		const outer = bounds('shadow-outer');
