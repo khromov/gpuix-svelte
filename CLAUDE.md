@@ -795,6 +795,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   linux-icon.ts  a Linux build's desktop entry and X11 `_NET_WM_ICON` at launch ─ node:fs/net/os/path, stubbed by Bun's browser build
   update.ts    `gpuix-svelte/update` ─ zip.ts is its adm-zip layer, update-web.ts its browser stub
   previous-instance.ts  a relaunched instance's wait for the old one ─ node:fs, stubbed by Bun's browser build
+  jxl.ts       `gpuix-svelte/jxl`: an `<img>`'s `.jxl` src through @napi-rs/image ─ pixels.ts its BGRA conversion, shared-cache.ts its decode-once cache, jxl-web.ts its browser and DOM no-op
   screen-reader.ts  VoiceOver detection for the frame loop's pace ─ node:child_process, likewise
   test.ts      headless harness over TestGpuixRenderer ─ `gpuix-svelte/test`
   automation.ts  upstream's App/Locator, launch(), test_app() ─ `gpuix-svelte/automation`
@@ -1135,6 +1136,32 @@ tried and rejected: it throws on `in oklab` and on `oklch()` stops.
 
 **`events.ts`** maps Svelte's lowercased event names (`onmouseenter` → `mouseenter`) onto GPUI's
 camelCase ones through `@gpuix/native/host`'s `EVENT_PROPS`; unknown events are dropped silently.
+
+**JPEG XL** is opt-in (`import 'gpuix-svelte/jxl'`), with `@napi-rs/image` an optional peer rather
+than a dependency, because its addon is 16–27 MB per platform and would land in every install and
+binary; `consume` asserts a consumer doesn't get it. Its napi-rs loader is the kind that blocks
+`trim`, and no CI job compiles an app that imports it. The renderer's part is `set_image_decoder`:
+`apply_prop` hands an `<img>`'s `src` to `decode_src`, which gives each claim an
+`AbortController` (aborted by the next `src` and by the commit's purge) and records the native node
+it was made on. A claim on a node that shows no earlier claim's output first sets `src` to a clear
+1×1 PNG `data:` URL, because native draws a "no src" box for an empty `<img>`; that is a batch op,
+not an upload, so it can't land after a later `src`. Removing a decoded `src` sends `''` (native
+keeps uploaded pixels through `null`) and a rejected decode forwards the `src`, so native shows its
+own failure. `jxl.ts` uploads through `window.ts`'s `set_image_pixels` for the Windows picker
+guard, on a target whose `nativeId` reads null once the signal aborted, since that upload can wait
+for a commit or a dialog. `pixels.ts` converts a slice at a time between event-loop turns: about
+5 ms of main thread per megapixel would otherwise freeze the window on a large photo. Decodes go
+through `shared_cache` (`src/shared-cache.ts`), so a file is decoded once however many elements
+show it or how often one is shown again: one run per key in flight, shared by every claim waiting on
+it and aborted only when none is, and results kept up to 256 MB, least recently used first (one
+bigger than that isn't kept). A waiter takes its abort listener off when it finishes, since an
+`<img>` keeps its signal and the listener would pin evicted pixels. A local file's key is its
+absolute path plus mtime and size, so a relative `src` can't hit another directory's file after a
+`chdir` and an edited file decodes again. `set_native` aborts every claim (`claims`), because a
+second `mount_headless` swaps natives without unmounting and native throws on the old ids. Keeping BGRA rather than
+going through `bmp()` and `setImage` is deliberate: native decodes `setImage` bytes in one blocking
+call (62–74 ms for 11 MP), every time an image is shown, where re-uploading cached pixels costs a
+16 ms copy.
 
 ### Shipped components
 

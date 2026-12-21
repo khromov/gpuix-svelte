@@ -29,6 +29,7 @@ import type {
 	EventHandler,
 	GpuiStyle,
 	GpuixEvent,
+	ImageDecoder,
 	Mutation,
 	Native,
 	NativeSink,
@@ -607,8 +608,57 @@ function normalize_prop(name: string, value: unknown) {
 	return null;
 }
 
+/** A clear 1×1 PNG for a decoding `<img>` to show, as native draws a "no src" box for an empty one; a batch op, so it can't land after a later `src`. */
+const CLEAR_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
+
+let image_decoder: ImageDecoder | null = null;
+/** Each `<img>` whose latest `src` the decoder took: the native node it was taken on, and its decode's abort. */
+const decoding = new WeakMap<ShadowNode, { id: number | null; abort: AbortController }>();
+/** The same aborts, which `set_native` fires: the elements they belong to have ids the new native rejects. */
+let claims = new Set<AbortController>();
+
+export function set_image_decoder(decoder: ImageDecoder | null) {
+	image_decoder = decoder;
+}
+
+/** True when the element's latest `src` was the decoder's. */
+function drop_decode(el: ShadowNode) {
+	const claim = decoding.get(el);
+	if (claim === undefined) return false;
+	claim.abort.abort();
+	claims.delete(claim.abort);
+	return decoding.delete(el);
+}
+
+/** True when the decoder took `src`, which native then never sees. */
+function decode_src(el: ShadowNode, value: unknown) {
+	const before = decoding.get(el);
+	if (typeof value !== 'string' || image_decoder === null || !image_decoder.claims(value)) {
+		// Native keeps uploaded pixels through a null `src`, so a removed one would leave the decoded image up.
+		if (!drop_decode(el) || value != null || el.nativeId === null) return false;
+		emit(['setCustomProp', el.nativeId, 'src', '']);
+		return true;
+	}
+	drop_decode(el);
+	const abort = new AbortController();
+	decoding.set(el, { id: el.nativeId, abort });
+	claims.add(abort);
+	if (el.nativeId === null) return true;
+	// What an earlier decoded `src` put on this native node stays up until this one's pixels land.
+	if (before?.id !== el.nativeId) emit(['setCustomProp', el.nativeId, 'src', CLEAR_IMAGE]);
+	const { signal } = abort;
+	image_decoder.paint(el, value, signal).catch((error: unknown) => {
+		if (signal.aborted) return;
+		drop_decode(el);
+		console.warn(`[gpuix-svelte] could not decode <img src="${value}">: ${error_text(error)}`);
+		if (el.nativeId !== null) emit(['setCustomProp', el.nativeId, 'src', value]);
+	});
+	return true;
+}
+
 function apply_prop(el: ShadowNode, key: string, value: unknown) {
 	const name = prop_name(key);
+	if (name === 'src' && el.name === 'img' && decode_src(el, value)) return;
 	if (BUILT_IN_TYPES.has(map_tag(el.name)) && !UNIVERSAL_PROPS.has(name)) return;
 	if (el.nativeId === null) return;
 	emit(['setCustomProp', el.nativeId, name, value === null ? null : normalize_prop(name, value)]);
@@ -976,6 +1026,8 @@ export function set_on_native(cb: () => void) {
 
 export function set_native(instance: NativeSink) {
 	native = instance;
+	for (const claim of claims) claim.abort();
+	claims = new Set();
 	queue = [];
 	by_id = new Map();
 	pending_destroy = new Set();
@@ -1191,6 +1243,7 @@ export function commit() {
 			n.vars = null;
 			if (n.name === 'svg') inheriting_svgs.delete(n);
 			if (n.uses_media) media_nodes.delete(n);
+			if (n.name === 'img') drop_decode(n);
 			if (n === focused_input) focused_input = null;
 			portals.delete(n);
 		}
