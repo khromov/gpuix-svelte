@@ -16,10 +16,9 @@ import type {
 	WindowInsets,
 	WindowResizeEdge,
 	WindowSize,
-	WindowState,
 	WindowTiling
 } from '@gpuix-svelte/native/host';
-import type { AnyComponent, DismissLayer, GpuixEvent, GpuiStyle, MediaQueryState, Native, PixelFormat, RenderOptions, ShadowNode, WindowKeyType } from './types.ts';
+import type { AnyComponent, DismissLayer, GpuixEvent, GpuiStyle, MediaQueryState, Native, PixelFormat, RenderOptions, ShadowNode, WindowDecorations, WindowKeyType, WindowState } from './types.ts';
 import { RESET_CSS } from './reset.ts';
 import { place_layer } from './layers.ts';
 import { media_matches, parse_media_query } from './media.ts';
@@ -493,13 +492,15 @@ const active_changed = createSubscriber((update) => {
 	};
 });
 
+const NO_TILING: Readonly<WindowTiling> = Object.freeze({ top: false, right: false, bottom: false, left: false });
+
 /** The browser draws its own window frame; `fullscreen` and `active` stay reactive through DOM events. */
 export const window_state: Readonly<WindowState> = {
-	get decorations() {
+	get decorations(): WindowDecorations {
 		return 'server';
 	},
 	get tiling(): WindowTiling {
-		return { top: false, right: false, bottom: false, left: false };
+		return NO_TILING;
 	},
 	get controls(): WindowControlsState {
 		return { minimize: false, maximize: false, fullscreen: Boolean(doc()?.fullscreenEnabled), windowMenu: false };
@@ -537,7 +538,9 @@ export type {
 	DismissLayer,
 	DismissScope,
 	PixelFormat,
-	AnyComponent
+	AnyComponent,
+	WindowDecorations,
+	WindowState
 } from './types.ts';
 export type {
 	GpuixTheme,
@@ -548,7 +551,6 @@ export type {
 	WindowSize,
 	WindowInsets,
 	EdgeInsets,
-	WindowState,
 	WindowControlsState,
 	WindowTiling,
 	WindowResizeEdge

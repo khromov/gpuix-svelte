@@ -132,7 +132,8 @@
 						role="button"
 						aria-label="Drag to move window"
 						onmousedown={(e) => { if (e.button === 0) dragging = true; }}
-						onmousemove={() => { if (dragging) { dragging = false; start_window_move(); } }}
+						onmousemove={(e) => { if (!dragging) return; dragging = false; if (e.pressedButton === 0) start_window_move(); }}
+						onmouseleave={() => { dragging = false; }}
 						onmouseup={() => { dragging = false; }}
 					><text>Drag move</text></div>
 					<div class="btn" role="button" aria-label="Close window" onclick={close_window}><text>Close</text></div>

@@ -53,6 +53,11 @@ jobs:
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      # Guard against publishing `gpuix-svelte` before its required `@gpuix-svelte/native` version is live on npm.
+      - run: |
+          PKG=$(node -p "require('./patches/upstream.json').packageName")
+          VER=$(node -p "require('./patches/upstream.json').version")
+          npm view "${PKG}@${VER}" version >/dev/null || { echo "::error::${PKG}@${VER} is not published on npm yet; run native.yml first"; exit 1; }
       # OIDC trusted publishing, with provenance generated automatically. Each package has its own trusted
       # publisher on npmjs.com, naming this workflow file. A version already on npm is skipped, so a job that
       # failed part-way can be re-run; the three share one version number through release-please.

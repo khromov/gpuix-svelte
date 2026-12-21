@@ -6,7 +6,7 @@
  */
 
 import { dispatch, render, set_window_title } from 'gpuix-svelte';
-import { mount_headless, tree, find_text, bounds, click, settle, all_text, a11y, check, finish, type TreeNode } from 'gpuix-svelte/test';
+import { mount_headless, tree, find_text, bounds, click, settle, wait, all_text, a11y, check, finish, type TreeNode } from 'gpuix-svelte/test';
 import { update_titlebar_state, wants_titlebar } from '../src/titlebar.ts';
 import { seed_window } from './seed-window.ts';
 
@@ -45,20 +45,47 @@ click(minimize);
 click(maximize);
 check('on a real window they ask native to minimise and zoom', asked, ['minimize', 'zoom']);
 
-// Dragging on the drag region starts a window move on the first pointer move; double-click zooms without moving;
-// pressing on a control button never starts a window move.
+// Dragging on the drag region starts a window move on the first pointer move while the primary button is held;
+// a missed mouseup followed by plain hover (no pressedButton) never starts a move; double-click zooms once.
 asked.length = 0;
 const drag = bar().children![0]!;
 dispatch({ elementId: drag.id, eventType: 'mouseDown', button: 0 });
-dispatch({ elementId: drag.id, eventType: 'mouseMove' });
-dispatch({ elementId: drag.id, eventType: 'mouseMove' });
+dispatch({ elementId: drag.id, eventType: 'mouseMove', pressedButton: 0 });
+dispatch({ elementId: drag.id, eventType: 'mouseMove', pressedButton: 0 });
 dispatch({ elementId: drag.id, eventType: 'mouseUp', button: 0 });
+dispatch({ elementId: drag.id, eventType: 'mouseDown', button: 0 });
+dispatch({ elementId: drag.id, eventType: 'mouseMove' });
 dispatch({ elementId: drag.id, eventType: 'mouseDown', button: 0, clickCount: 2 });
 dispatch({ elementId: drag.id, eventType: 'mouseUp', button: 0, clickCount: 2 });
 dispatch({ elementId: minimize.id, eventType: 'mouseDown', button: 0 });
-dispatch({ elementId: drag.id, eventType: 'mouseMove' });
+dispatch({ elementId: drag.id, eventType: 'mouseMove', pressedButton: 0 });
 dispatch({ elementId: minimize.id, eventType: 'mouseUp', button: 0 });
-check('dragging the bar starts a move once, double-click zooms without moving, and buttons do not drag', asked, ['move', 'zoom']);
+check('dragging starts a move once, missed mouseup + hover does not move, double-click zooms once, and buttons do not drag', asked, ['move', 'zoom']);
+
+// Drive real GPUI pointer hit-testing on the drag surface, a resize handle, and a control button:
+// bar itself carries no click listener (preventing bubbled double-zoom or button double-click zoom),
+// dragging on drag starts a move, mousedown on the left edge starts resize, and clicking minimize only minimizes.
+asked.length = 0;
+const drag_box = bounds(drag)!;
+const dx = drag_box.x + 20;
+const dy = drag_box.y + drag_box.height / 2;
+native.simulateMouseDown(dx, dy, 0);
+native.simulateMouseMove(dx + 6, dy, 0);
+native.simulateMouseUp(dx + 6, dy, 0);
+native.simulateMouseDown(2, 80, 0);
+native.simulateMouseUp(2, 80, 0);
+const min_box = bounds(minimize)!;
+const mx = min_box.x + min_box.width / 2;
+const my = min_box.y + min_box.height / 2;
+native.simulateMouseDown(mx, my, 0);
+native.simulateMouseUp(mx, my, 0);
+for (const e of native.drainEvents()) dispatch(e);
+settle();
+check(
+	'real GPUI hit-testing drags via drag, resizes via edge handle, clicks minimize cleanly, and bar has no click listener',
+	[asked, bar().events?.includes('click') ?? false],
+	[['move', 'resize:left', 'minimize'], false]
+);
 
 // All 8 edge/corner resize handles forward their edge to startWindowResize.
 asked.length = 0;
@@ -76,7 +103,8 @@ check('resize handles start window resize for all 8 edges', asked, [
 	'resize:bottomLeft'
 ]);
 
-// Updating from WindowState hides tiled/maximized handles and unsupported controls.
+// Updating from WindowState hides tiled handles and unsupported controls, hides all handles in fullscreen or
+// server decorations, and restores controls when returning to server decorations.
 update_titlebar_state({
 	decorations: 'client',
 	tiling: { top: true, right: false, bottom: false, left: true },
@@ -91,6 +119,36 @@ check(
 	'update_titlebar_state hides tiled handles and unsupported control buttons',
 	[hidden_edges, buttons()[0]?.style?.display === 'none', buttons()[1]?.style?.display !== 'none'],
 	[[true, false, true, false, true, true, false, true], true, true]
+);
+
+update_titlebar_state({
+	decorations: 'client',
+	tiling: { top: false, right: false, bottom: false, left: false },
+	controls: { minimize: true, maximize: true, fullscreen: true, windowMenu: false },
+	maximized: false,
+	fullscreen: true,
+	active: true
+});
+settle();
+check(
+	'fullscreen hides the title bar and all resize handles',
+	[bar().style?.display === 'none', handles().every((h) => h.style?.display === 'none')],
+	[true, true]
+);
+
+update_titlebar_state({
+	decorations: 'server',
+	tiling: { top: false, right: false, bottom: false, left: false },
+	controls: { minimize: false, maximize: false, fullscreen: false, windowMenu: false },
+	maximized: false,
+	fullscreen: false,
+	active: true
+});
+settle();
+check(
+	'server decorations hide resize handles and restore control buttons on forced titlebar',
+	[handles().every((h) => h.style?.display === 'none'), buttons()[0]?.style?.display !== 'none', buttons()[1]?.style?.display !== 'none'],
+	[true, true, true]
 );
 
 click(close);
@@ -157,9 +215,47 @@ render(Titled, { title: 'From render' });
 settle();
 check('and draws none when it says otherwise', [all_text().includes('From render'), buttons().length, all_text().includes('app body')], [false, 0, true]);
 
+// On Linux with getWindowState(), `titlebar: 'auto'` follows async Wayland `server -> client -> server` transitions live.
+let current_decorations: 'server' | 'client' = 'server';
+let state_polls = 0;
+const wayland_seeded = seed_window();
+Object.assign(wayland_seeded, {
+	getWindowState: () => {
+		state_polls++;
+		return {
+			decorations: current_decorations,
+			tiling: { top: false, right: false, bottom: false, left: false },
+			controls: { minimize: true, maximize: true, fullscreen: true, windowMenu: false },
+			maximized: false,
+			fullscreen: false,
+			active: true
+		};
+	}
+});
+render(Titled, { title: 'Dynamic Wayland' });
+settle();
+const initially_hidden = bar().style?.display === 'none';
+current_decorations = 'client';
+for (let waited = 0; waited < 1000 && bar().style?.display === 'none'; waited += 25) await wait(25);
+const shown_after_client = bar().style?.display !== 'none';
+current_decorations = 'server';
+for (let waited = 0; waited < 1000 && bar().style?.display !== 'none'; waited += 25) await wait(25);
+const hidden_again = bar().style?.display === 'none';
+// Remounting with titlebar: false stops the watcher.
+render(Titled, { title: 'Dynamic Wayland', titlebar: false });
+settle();
+const polls_after_disable = state_polls;
+await wait(250);
+check(
+	'on Linux, auto titlebar toggles live on async server -> client -> server transitions and stops polling on remount',
+	[initially_hidden, shown_after_client, hidden_again, state_polls === polls_after_disable],
+	[true, true, true, true]
+);
+
 const exits: unknown[] = [];
 const exit = process.exit;
 process.exit = ((code?: number) => void exits.push(code)) as typeof process.exit;
+seed_window();
 render(Titled, { title: 'From render', titlebar: true });
 settle();
 click(buttons()[2]!);
@@ -175,4 +271,4 @@ click(buttons()[2]!);
 process.exit = exit;
 check('with closeWindow(), close delegates to native rather than calling process.exit directly', [closed_via_native, exits], [1, []]);
 
-finish('titlebar', 22);
+finish('titlebar', 26);

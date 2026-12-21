@@ -76,7 +76,9 @@ export type {
 	DismissLayer,
 	DismissScope,
 	PixelFormat,
-	AnyComponent
+	AnyComponent,
+	WindowDecorations,
+	WindowState
 } from './types.ts';
 export type { GpuixTheme, HighlightSpec, MotionProps } from '@gpuix-svelte/native/host';
 export {
@@ -92,7 +94,6 @@ export type {
 	WindowSize,
 	WindowInsets,
 	EdgeInsets,
-	WindowState,
 	WindowControlsState,
 	WindowTiling,
 	WindowResizeEdge

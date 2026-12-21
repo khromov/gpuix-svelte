@@ -79,9 +79,30 @@ const BOOLEAN_PROPS = set_of<PropsOf<boolean> | 'aria-expanded' | 'aria-selected
 	'occlude',
 	'followTail'
 ]);
-const NUMBER_PROPS = set_of<PropsOf<number> | 'aria-level'>()([
+const NUMBER_PROPS = set_of<
+	| PropsOf<number>
+	| 'aria-level'
+	| 'aria-valuenow'
+	| 'aria-valuemin'
+	| 'aria-valuemax'
+	| 'aria-posinset'
+	| 'aria-setsize'
+	| 'aria-rowindex'
+	| 'aria-colindex'
+	| 'aria-rowcount'
+	| 'aria-colcount'
+>()([
 	'tabIndex',
 	'aria-level',
+	'aria-valuenow',
+	'aria-valuemin',
+	'aria-valuemax',
+	'aria-posinset',
+	'aria-setsize',
+	'aria-rowindex',
+	'aria-colindex',
+	'aria-rowcount',
+	'aria-colcount',
 	'minRows',
 	'maxRows',
 	'maxLines',

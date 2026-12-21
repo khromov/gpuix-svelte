@@ -5,6 +5,7 @@
 	"binaryName": "gpuix-native",
 	"version": "0.11.1",
 	"repository": "https://github.com/khromov/gpuix-svelte",
+	"wasmNightlyToolchain": "nightly-2026-12-21",
 	"wasmBindgenVersion": "0.2.127",
 	"targets": [
 		"aarch64-apple-darwin",

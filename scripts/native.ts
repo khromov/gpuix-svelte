@@ -3,17 +3,18 @@
  * `remorses/gpuix` commit and the patches in `patches/`.
  *
  * Subcommands:
- *   bun scripts/native.ts prepare          [--dir .native-build]
+ *   bun scripts/native.ts prepare          [--dir .native-build] [--no-submodules]
  *   bun scripts/native.ts build            [--dir .native-build] [--target <triple>] [--skip-prepare]
  *   bun scripts/native.ts build-wasm       [--dir .native-build] [--skip-prepare]
  *   bun scripts/native.ts package          [--dir .native-build] [--artifacts <dir>] [--wasm-dir <dir>] [--generated-dir <dir>] [--pack-dir <dir>] [--allow-missing-wasm]
  *   bun scripts/native.ts verify-tarballs  <tarballs-dir> [--has-test-renderer]
  *   bun scripts/native.ts install-tarballs <tarballs-dir>
- *   bun scripts/native.ts publish          [--dir .native-build | --tarballs <dir>] [--dry-run]
+ *   bun scripts/native.ts publish          [--dir .native-build | --tarballs <dir>] [--dry-run] [--allow-existing]
  *   bun scripts/native.ts install-local    [--dir .native-build] [--rebuild] [--wasm]
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,6 +27,7 @@ interface UpstreamConfig {
 	binaryName: string;
 	version: string;
 	repository: string;
+	wasmNightlyToolchain: string;
 	wasmBindgenVersion: string;
 	targets: string[];
 	patches: string[];
@@ -70,6 +72,9 @@ const TARGETS: Record<string, TargetInfo> = {
 	}
 };
 
+/** Commands that may be `.cmd` shims on Windows and need `shell: true` there. */
+const WIN_SHIMS = new Set(['npm', 'npx', 'bun', 'bunx']);
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PATCHES_DIR = join(ROOT, 'patches');
 const CONFIG: UpstreamConfig = JSON.parse(readFileSync(join(PATCHES_DIR, 'upstream.json'), 'utf8'));
@@ -86,7 +91,7 @@ function has(name: string): boolean {
 
 function run(command: string, args: string[], cwd: string, extraEnv?: Record<string, string>) {
 	console.log(`[native] (${cwd}) $ ${command} ${args.join(' ')}`);
-	const shell = process.platform === 'win32' && command !== process.execPath;
+	const shell = process.platform === 'win32' && WIN_SHIMS.has(command);
 	const result = spawnSync(command, args, {
 		cwd,
 		stdio: 'inherit',
@@ -100,7 +105,7 @@ function run(command: string, args: string[], cwd: string, extraEnv?: Record<str
 }
 
 function capture(command: string, args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
-	const shell = process.platform === 'win32' && command !== process.execPath;
+	const shell = process.platform === 'win32' && WIN_SHIMS.has(command);
 	const result = spawnSync(command, args, { cwd, encoding: 'utf8', shell });
 	return {
 		status: result.status ?? 1,
@@ -158,6 +163,15 @@ function rewrite_native_package(repoDir: string, nativeDir: string) {
 		writeFileSync(rootManifestPath, JSON.stringify(rootPkg, null, 2) + '\n');
 	}
 
+	// Keep Cargo.toml's `[package] version` in sync with `CONFIG.version`, because `@napi-rs/cli`
+	// embeds it into the generated `index.js`/`index.cjs` version-check guard.
+	const cargoTomlPath = join(nativeDir, 'Cargo.toml');
+	if (existsSync(cargoTomlPath)) {
+		const before = readFileSync(cargoTomlPath, 'utf8');
+		const after = before.replace(/^(version\s*=\s*")[^"]+(")/m, `$1${CONFIG.version}$2`);
+		if (after !== before) writeFileSync(cargoTomlPath, after);
+	}
+
 	const manifestPath = join(nativeDir, 'package.json');
 	const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
 	pkg.name = CONFIG.packageName;
@@ -184,7 +198,7 @@ function rewrite_native_package(repoDir: string, nativeDir: string) {
 	}
 }
 
-function prepare(baseDir: string) {
+function prepare(baseDir: string, options: { submodules?: boolean } = {}) {
 	const dir = repo_dir(baseDir);
 	mkdirSync(baseDir, { recursive: true });
 
@@ -193,6 +207,12 @@ function prepare(baseDir: string) {
 		mkdirSync(dir, { recursive: true });
 		run('git', ['init'], dir);
 		run('git', ['remote', 'add', 'origin', CONFIG.repo], dir);
+	} else {
+		// Refuse to run destructive reset/clean on an unrelated checkout (e.g. `--dir ..` hitting a sibling repo).
+		const origin = capture('git', ['remote', 'get-url', 'origin'], dir);
+		if (origin.status !== 0 || origin.stdout !== CONFIG.repo) {
+			throw new Error(`Refusing to reset ${dir}: origin is "${origin.stdout}", expected "${CONFIG.repo}"`);
+		}
 	}
 
 	const head = capture('git', ['rev-parse', 'HEAD'], dir);
@@ -221,7 +241,9 @@ function prepare(baseDir: string) {
 		],
 		dir
 	);
-	run('git', ['submodule', 'update', '--init', '--recursive', '--depth', '1'], dir);
+	if (options.submodules !== false && !has('--no-submodules')) {
+		run('git', ['submodule', 'update', '--init', '--recursive', '--depth', '1'], dir);
+	}
 
 	for (const patch of CONFIG.patches) {
 		const patchPath = join(PATCHES_DIR, patch);
@@ -258,15 +280,20 @@ function build_wasm(baseDir: string) {
 	const wasmOut = join(pkgDir, 'wasm');
 	const wasmBin = join(pkgDir, 'target', 'wasm32-unknown-unknown', 'release', 'gpuix_native.wasm');
 
-	run('cargo', ['+nightly', 'build', '--target', 'wasm32-unknown-unknown', '--no-default-features', '--release', '--lib'], pkgDir);
+	run(
+		'cargo',
+		[`+${CONFIG.wasmNightlyToolchain}`, 'build', '--target', 'wasm32-unknown-unknown', '--no-default-features', '--release', '--lib'],
+		pkgDir
+	);
 	mkdirSync(wasmOut, { recursive: true });
 	run('wasm-bindgen', [wasmBin, '--target', 'web', '--out-dir', wasmOut, '--out-name', 'gpuix-web'], pkgDir);
 	console.log(`[native] built browser wasm in ${wasmOut} (from ${dir})`);
 }
 
-function collect_node_files(fromDir: string, intoDir: string) {
+function collect_node_files(fromDir: string, intoDir: string, recursive: boolean) {
 	mkdirSync(intoDir, { recursive: true });
-	for (const entry of readdirSync(fromDir, { recursive: true }) as string[]) {
+	const entries = readdirSync(fromDir, { recursive }) as string[];
+	for (const entry of entries) {
 		if (!entry.endsWith('.node')) continue;
 		const src = join(fromDir, entry);
 		const name = entry.split(/[/\\]/).at(-1)!;
@@ -275,7 +302,8 @@ function collect_node_files(fromDir: string, intoDir: string) {
 }
 
 function package_all(baseDir: string) {
-	if (!has('--skip-prepare')) prepare(baseDir);
+	// Packaging needs no Rust compilation, so skip cloning the Zed submodule.
+	if (!has('--skip-prepare')) prepare(baseDir, { submodules: false });
 	const dir = repo_dir(baseDir);
 	const pkgDir = native_dir(baseDir);
 	const artifactsArg = arg('--artifacts');
@@ -290,7 +318,8 @@ function package_all(baseDir: string) {
 		const genDir = resolve(generatedArg);
 		for (const file of ['index.js', 'index.cjs', 'index.d.ts']) {
 			const src = join(genDir, file);
-			if (existsSync(src)) copyFileSync(src, join(pkgDir, file));
+			if (!existsSync(src)) throw new Error(`Missing generated loader/declaration ${src}`);
+			copyFileSync(src, join(pkgDir, file));
 		}
 	}
 
@@ -302,7 +331,7 @@ function package_all(baseDir: string) {
 		cpSync(wasmSrc, join(pkgDir, 'wasm'), { recursive: true });
 	}
 	if (!allowMissingWasm) {
-		for (const file of ['gpuix-web.js', 'gpuix-web_bg.wasm']) {
+		for (const file of ['gpuix-web.js', 'gpuix-web.d.ts', 'gpuix-web_bg.wasm']) {
 			if (!existsSync(join(pkgDir, 'wasm', file))) {
 				throw new Error(`Missing browser wasm artifact ${join(pkgDir, 'wasm', file)}; pass --wasm-dir or build wasm first`);
 			}
@@ -312,14 +341,16 @@ function package_all(baseDir: string) {
 	const artifactsDir = join(pkgDir, 'artifacts');
 	rmSync(artifactsDir, { recursive: true, force: true });
 	if (artifactsArg) {
-		collect_node_files(resolve(artifactsArg), artifactsDir);
+		collect_node_files(resolve(artifactsArg), artifactsDir, true);
 	} else {
-		collect_node_files(pkgDir, artifactsDir);
+		// Non-recursive when reading directly from `pkgDir` so `node_modules/` and `target/` are never scanned.
+		collect_node_files(pkgDir, artifactsDir, false);
 	}
 
 	rmSync(join(pkgDir, 'npm'), { recursive: true, force: true });
-	run('bunx', ['@napi-rs/cli', 'create-npm-dirs'], pkgDir);
-	run('bunx', ['@napi-rs/cli', 'artifacts', '--output-dir', artifactsDir], pkgDir);
+	// Run the pinned `@napi-rs/cli` devDependency installed in `packages/native/node_modules/.bin/napi`.
+	run('bun', ['run', 'napi', 'create-npm-dirs'], pkgDir);
+	run('bun', ['run', 'napi', 'artifacts', '--output-dir', artifactsDir], pkgDir);
 
 	// Ensure optionalDependencies and each platform package's manifest carry exact version, repo, and public publishConfig.
 	const optionalDependencies: Record<string, string> = {};
@@ -350,11 +381,14 @@ function package_all(baseDir: string) {
 	rootPkg.optionalDependencies = optionalDependencies;
 	writeFileSync(rootManifestPath, JSON.stringify(rootPkg, null, 2) + '\n');
 
-	// Verify generated loaders point at the renamed package, not `@gpuix/native`.
+	// Verify generated loaders point at the renamed package and match `CONFIG.version`.
 	for (const loader of ['index.js', 'index.cjs']) {
 		const text = readFileSync(join(pkgDir, loader), 'utf8');
 		if (!text.includes(`${CONFIG.packageName}-darwin-arm64`)) {
 			throw new Error(`${loader} does not reference ${CONFIG.packageName}-darwin-arm64; pass --generated-dir from a native build`);
+		}
+		if (!text.includes(`'${CONFIG.version}'`)) {
+			throw new Error(`${loader} does not embed expected version '${CONFIG.version}' (check Cargo.toml version rewrite)`);
 		}
 	}
 
@@ -396,10 +430,16 @@ function verify_tarballs(tarballsDir: string) {
 		run('bun', ['install'], scratch);
 
 		const script = `
-			import { statSync } from 'node:fs';
+			import { existsSync, statSync } from 'node:fs';
 			import { createRequire } from 'node:module';
+			import { dirname, join } from 'node:path';
+			const req = createRequire(import.meta.url);
+			const pkgDir = dirname(req.resolve(${JSON.stringify(`${CONFIG.packageName}/package.json`)}));
+			for (const rel of ['browser.mjs', 'wasm/gpuix-web.js', 'wasm/gpuix-web.d.ts', 'wasm/gpuix-web_bg.wasm']) {
+				if (!existsSync(join(pkgDir, rel))) throw new Error('missing ' + rel + ' in installed tarball');
+			}
 			const esm = await import(${JSON.stringify(CONFIG.packageName)});
-			const cjs = createRequire(import.meta.url)(${JSON.stringify(CONFIG.packageName)});
+			const cjs = req(${JSON.stringify(CONFIG.packageName)});
 			for (const [label, mod] of [['esm', esm], ['cjs', cjs]]) {
 				const r = new mod.GpuixRenderer();
 				for (const m of ['closeWindow', 'startWindowMove', 'startWindowResize', 'getWindowState']) {
@@ -436,8 +476,9 @@ function verify_tarballs(tarballsDir: string) {
 			console.log('verify ok (' + (process.versions.bun ? 'bun' : 'node') + ')');
 		`;
 		writeFileSync(join(scratch, 'verify.mjs'), script);
-		run('node', ['verify.mjs'], scratch);
-		run('bun', ['verify.mjs'], scratch);
+		const env = { NAPI_RS_ENFORCE_VERSION_CHECK: '1' };
+		run('node', ['verify.mjs'], scratch, env);
+		run('bun', ['verify.mjs'], scratch, env);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
@@ -467,13 +508,20 @@ function install_tarballs(tarballsDir: string) {
 	console.log(`[native] installed workspace dependencies using tarballs from ${resolve(tarballsDir)}`);
 }
 
-function already_published(name: string, version: string): boolean {
-	const check = capture('npm', ['view', `${name}@${version}`, 'version'], ROOT);
-	return check.status === 0 && check.stdout === version;
+function published_shasum(name: string, version: string): string | null {
+	const check = capture('npm', ['view', `${name}@${version}`, 'dist.shasum'], ROOT);
+	if (check.status === 0 && check.stdout) return check.stdout;
+	if (/E404|404 Not Found/.test(check.stderr)) return null;
+	throw new Error(`npm view ${name}@${version} failed: ${check.stderr || check.stdout}`);
+}
+
+function sha1_file(path: string): string {
+	return createHash('sha1').update(readFileSync(path)).digest('hex');
 }
 
 function publish_all(baseDir: string) {
 	const dryRun = has('--dry-run');
+	const allowExisting = has('--allow-existing');
 	const tarballsArg = arg('--tarballs');
 
 	if (tarballsArg) {
@@ -482,9 +530,17 @@ function publish_all(baseDir: string) {
 		for (const name of orderedNames) {
 			const tgz = join(dir, tarball_name(name, CONFIG.version));
 			if (!existsSync(tgz)) throw new Error(`Missing tarball to publish: ${tgz}`);
-			if (!dryRun && already_published(name, CONFIG.version)) {
-				console.log(`[native] ${name}@${CONFIG.version} is already on npm, skipping`);
-				continue;
+			if (!dryRun) {
+				const existing = published_shasum(name, CONFIG.version);
+				if (existing) {
+					if (allowExisting || existing === sha1_file(tgz)) {
+						console.log(`[native] ${name}@${CONFIG.version} is already on npm, skipping`);
+						continue;
+					}
+					throw new Error(
+						`${name}@${CONFIG.version} is already published on npm with a different shasum (${existing}); bump "version" in patches/upstream.json`
+					);
+				}
 			}
 			run('npm', ['publish', tgz, '--access', 'public', ...(dryRun ? ['--dry-run'] : [])], dir);
 		}
@@ -496,7 +552,10 @@ function publish_all(baseDir: string) {
 
 	for (const dir of npmDirs) {
 		const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-		if (!dryRun && already_published(pkg.name, pkg.version)) {
+		if (!dryRun && published_shasum(pkg.name, pkg.version)) {
+			if (!allowExisting) {
+				throw new Error(`${pkg.name}@${pkg.version} is already published on npm; bump "version" in patches/upstream.json`);
+			}
 			console.log(`[native] ${pkg.name}@${pkg.version} is already on npm, skipping`);
 			continue;
 		}
@@ -504,7 +563,10 @@ function publish_all(baseDir: string) {
 	}
 
 	const rootPkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
-	if (!dryRun && already_published(rootPkg.name, rootPkg.version)) {
+	if (!dryRun && published_shasum(rootPkg.name, rootPkg.version)) {
+		if (!allowExisting) {
+			throw new Error(`${rootPkg.name}@${rootPkg.version} is already published on npm; bump "version" in patches/upstream.json`);
+		}
 		console.log(`[native] ${rootPkg.name}@${rootPkg.version} is already on npm, skipping`);
 		return;
 	}
@@ -515,6 +577,10 @@ function install_local(baseDir: string) {
 	const target = host_target();
 	const pkgDir = native_dir(baseDir);
 	const binaryPath = join(pkgDir, target.nodeFile);
+	const scopeDir = join(ROOT, 'node_modules', '@gpuix-svelte');
+	const mainDest = join(scopeDir, 'native');
+	const platformName = `native-${target.platformSuffix}`;
+	const platformDest = join(scopeDir, platformName);
 
 	if (has('--rebuild') || !existsSync(binaryPath) || !existsSync(join(pkgDir, 'dist', 'host.js'))) {
 		build(baseDir);
@@ -522,20 +588,17 @@ function install_local(baseDir: string) {
 	if (has('--wasm')) {
 		build_wasm(baseDir);
 	} else if (!existsSync(join(pkgDir, 'wasm', 'gpuix-web.js'))) {
-		const fallbackWasm = [
-			join(ROOT, 'node_modules', '@gpuix', 'native', 'wasm'),
-			join(ROOT, '..', '..', '..', 'node_modules', '@gpuix', 'native', 'wasm')
-		].find((candidate) => existsSync(join(candidate, 'gpuix-web.js')));
+		// Preserve any existing `@gpuix-svelte/native/wasm` before replacing `mainDest`.
+		const fallbackWasm = [join(mainDest, 'wasm'), join(ROOT, 'node_modules', '@gpuix', 'native', 'wasm')].find((candidate) =>
+			existsSync(join(candidate, 'gpuix-web.js'))
+		);
 		if (fallbackWasm) {
-			console.log(`[native] copying fallback wasm from ${fallbackWasm} (pass --wasm to rebuild wasm locally)`);
+			console.log(`[native] copying existing wasm from ${fallbackWasm} (pass --wasm to rebuild wasm locally)`);
 			cpSync(fallbackWasm, join(pkgDir, 'wasm'), { recursive: true });
+		} else {
+			console.warn('[native] no browser wasm found; pass --wasm if you need demo:web or docs playground');
 		}
 	}
-
-	const scopeDir = join(ROOT, 'node_modules', '@gpuix-svelte');
-	const mainDest = join(scopeDir, 'native');
-	const platformName = `native-${target.platformSuffix}`;
-	const platformDest = join(scopeDir, platformName);
 
 	rmSync(mainDest, { recursive: true, force: true });
 	rmSync(platformDest, { recursive: true, force: true });
@@ -618,7 +681,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 			install_local(baseDir);
 			break;
 		default:
-			console.error('Usage: bun scripts/native.ts <prepare|build|build-wasm|package|verify-tarballs|install-tarballs|publish|install-local> [options]');
+			console.error(
+				'Usage: bun scripts/native.ts <prepare|build|build-wasm|package|verify-tarballs|install-tarballs|publish|install-local> [options]'
+			);
 			process.exit(1);
 	}
 }

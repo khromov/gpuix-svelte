@@ -4,8 +4,16 @@
  */
 
 import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } from '@gpuix-svelte/native';
-import type { DebugFrameOverlayMode } from '@gpuix-svelte/native/host';
+import type { DebugFrameOverlayMode, WindowState as NativeWindowState } from '@gpuix-svelte/native/host';
 import type { Component } from 'svelte';
+
+/** Whether the OS (`'server'`) or the app (`'client'`) draws the window frame and title bar. */
+export type WindowDecorations = 'server' | 'client';
+
+/** Snapshot of the window's decorations, tiling edges, supported controls and active/maximized/fullscreen state. */
+export interface WindowState extends Omit<NativeWindowState, 'decorations'> {
+	decorations: WindowDecorations;
+}
 
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

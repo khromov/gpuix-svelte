@@ -22,7 +22,7 @@ import renderer, {
 	on_selection_change
 } from './renderer.ts';
 import { read_window_state_raw, set_debug_overlay, watch_window_state } from './window.ts';
-import { create_window_root, update_titlebar_state, wants_titlebar } from './titlebar.ts';
+import { clear_titlebar, create_window_root, update_titlebar_state, wants_titlebar, type TitlebarSpec } from './titlebar.ts';
 import { wait_for_previous_instance } from './previous-instance.ts';
 import { voiceover_running } from './screen-reader.ts';
 import { linux_icon } from './linux-icon.ts';
@@ -298,6 +298,7 @@ function built_app(): EmbeddedAppInfo | null {
 function unmount_host(slot: Host) {
 	slot.stop_titlebar?.();
 	slot.stop_titlebar = null;
+	clear_titlebar();
 	if (!slot.component) return;
 	const component = slot.component;
 	slot.component = null;
@@ -404,10 +405,26 @@ export function render(Component: AnyComponent, options: RenderOptions = {}): Re
 
 	slot.stop_titlebar?.();
 	slot.stop_titlebar = null;
+	const has_window_state = typeof (slot.native as WindowNative | null)?.getWindowState === 'function';
 	const initial_state = read_window_state_raw();
-	const bar = wants_titlebar(titlebar, env, undefined, initial_state) ? { title: window_options.title ?? '', on_close: () => close(slot) } : null;
+	const auto = titlebar === undefined || titlebar === 'auto';
+	// On Linux under `'auto'`, Wayland `xdg-decoration` negotiation can flip `decorations` after `init()`.
+	// Mount the bar dynamically (hidden while `'server'`) so it toggles live without remounting the app,
+	// while keeping macOS and Windows poll-free.
+	const dynamic_linux = auto && has_window_state && globalThis.process?.platform === 'linux';
+	const show_initial = wants_titlebar(titlebar, env, undefined, initial_state);
+	const bar: TitlebarSpec | null =
+		dynamic_linux || show_initial
+			? {
+					title: window_options.title ?? '',
+					on_close: () => close(slot),
+					dynamic: dynamic_linux,
+					visible: initial_state ? show_initial && !initial_state.fullscreen : show_initial
+				}
+			: null;
 	const { root, target } = create_window_root(rootStyle, focus_dim_on_render(keyboardFocusDim, slot.focus_dim, created), bar);
-	if (bar && initial_state) {
+	if (bar && has_window_state) {
+		if (initial_state) update_titlebar_state(initial_state);
 		slot.stop_titlebar = watch_window_state(update_titlebar_state);
 	}
 	slot.focus_dim = keyboardFocusDim ?? false;

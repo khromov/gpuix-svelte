@@ -24,24 +24,42 @@ jobs:
         run: |
           PKG=$(node -p "require('./patches/upstream.json').packageName")
           VER=$(node -p "require('./patches/upstream.json').version")
-          BUILD=false
-          if ! npm view "${PKG}@${VER}" version >/dev/null 2>&1; then
-            echo "${PKG}@${VER} is not yet published on npm -> building native packages in CI"
-            BUILD=true
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+          PATCHES_CHANGED=false
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
             if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" -- patches/ scripts/native.ts .github/workflows/_build-native.yml | grep -q .; then
-              echo "Native patches or build pipeline changed -> building native packages in CI"
-              BUILD=true
+              PATCHES_CHANGED=true
             fi
           fi
-          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          ERR_FILE=$(mktemp)
+          if npm view "${PKG}@${VER}" version >/dev/null 2>"$ERR_FILE"; then
+            PUBLISHED=true
+          elif grep -qE "E404|404 Not Found" "$ERR_FILE"; then
+            PUBLISHED=false
+          else
+            cat "$ERR_FILE" >&2
+            exit 1
+          fi
+          rm -f "$ERR_FILE"
+
+          if [ "$PUBLISHED" = "false" ]; then
+            echo "${PKG}@${VER} is not yet published on npm -> building native packages in CI"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PATCHES_CHANGED" = "true" ]; then
+            # Catch patch edits that forgot to bump `patches/upstream.json` before merge (npm versions are immutable).
+            if git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD" -- patches/ | grep -q .; then
+              echo "::error::patches/ changed while ${PKG}@${VER} is already published on npm. Bump version in patches/upstream.json."
+              exit 1
+            fi
+            echo "Native build pipeline changed -> building native packages in CI"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
 
   build-native:
     needs: [native-check]
     if: needs.native-check.outputs.build == 'true'
     uses: ./.github/workflows/_build-native.yml
-    with:
-      publish: false
 
   node:
     needs: [native-check, build-native]

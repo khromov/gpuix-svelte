@@ -50,7 +50,7 @@ so a change to those starter files needs the same change in `migrate.js`. It nev
 entry there, ending in instructions to paste to a coding agent.
 
 ```bash
-bun install                # entire setup (bun.lock is the lockfile); @gpuix/native ships prebuilt
+bun install                # entire setup (bun.lock is the lockfile); @gpuix-svelte/native ships prebuilt
 npm run typecheck          # tsc --noEmit, then svelte-check --fail-on-warnings twice (tsconfig.json for the
                            # GPUI markup, tsconfig.dom.json for the DOM components); the first step of `test`
 npm run lint               # eslint; NOT part of `test` (only CI's linux job runs it), so run it before pushing
@@ -88,7 +88,7 @@ npm run shots              # every other screenshot the homepage, README and doc
                            # examples/ui-app's Settings screen as docs/assets/ui-app.png, atop docs/ui.md
 npm run wallpapers         # macOS only: Apple's wallpapers for the share cards, gitignored since they may
                            # not be republished; -- --use <slug> writes the tracked webp a release's `wall` names
-npm run parity             # @gpuix/native methods nothing in src/ calls (--all for every method and its
+npm run parity             # @gpuix-svelte/native methods nothing in src/ calls (--all for every method and its
                            # callers); run it after a native bump
 npm run pack -- <dir>      # the npm tarball (scripts/publish.ts; publish:npm wraps `npm publish` the same way)
 npm run pack:ui -- <dir>   # the UI toolkit's (scripts/publish-ui.ts; publish:ui)
@@ -732,7 +732,7 @@ user-facing page and `packages/ui/README.md` the npm readme. The design:
   are still experimental upstream, so a Svelte minor can move the API: after `bun update svelte`, run
   `npm test`, `npm run bun:test` and `test:coverage` against that tag's samples. A new minimum goes
   into `peerDependencies`, `devDependencies`, `starter/package.json` and `WRONG_SVELTE`.
-- **`@gpuix/native` range is `>=0.11.0 <0.12.0`** (pre-1.0, so every minor may break) and the
+- **`@gpuix-svelte/native` range is `>=0.11.1 <0.12.0`** (pre-1.0, so every minor may break) and the
   renderer speaks its mutation contract: applyBatch only — no `removeChild` op (reinserts reparent
   implicitly; nodes that leave the live tree are destroyed at commit and re-materialize if shown
   again), `setCustomProp` not `setCustomPropValue`, and no `commitMutations`. The package is ESM with

@@ -18,17 +18,51 @@ on:
         type: boolean
         default: false
 
+# Never cancel an in-flight publish on main.
 concurrency:
   group: native-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  native:
+  build-native:
     uses: ./.github/workflows/_build-native.yml
+
+  publish:
+    name: publish to npm
+    needs: [build-native]
+    if: github.event_name == 'push' || inputs.publish == true
+    runs-on: ubuntu-latest
+    # Only this job mints the OIDC token npm's trusted publishing takes (matching release.yml).
     permissions:
       contents: read
       id-token: write
-    with:
-      publish: ${{ github.event_name == 'push' || inputs.publish == true }}
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Download packaged tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: native-tarballs
+          path: .native-tarballs
+
+      - name: Publish @gpuix-svelte/native tarballs to npm
+        shell: bash
+        env:
+          NPM_TOKEN_SECRET: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # Leave NODE_AUTH_TOKEN unset when NPM_TOKEN is empty so npm uses pure OIDC trusted publishing.
+          if [ -n "$NPM_TOKEN_SECRET" ]; then
+            export NODE_AUTH_TOKEN="$NPM_TOKEN_SECRET"
+          fi
+          bun scripts/native.ts publish --tarballs .native-tarballs

@@ -97,7 +97,7 @@ run `devcontainer up --workspace-folder .`; it runs `bun install` when it is cre
 Docker-in-Docker makes the container run `--privileged`, with the host kernel's capabilities and
 devices, so remove that feature from `devcontainer.json` if you don't need Docker inside it.
 
-The container is always `linux/amd64`, because `@gpuix/native` has no linux-arm64 prebuild. On
+The container is always `linux/amd64`, because `@gpuix-svelte/native` has no linux-arm64 prebuild. On
 Apple Silicon that means Docker Desktop emulates it (Rosetta when enabled, QEMU otherwise), so the
 first build and everything after it are noticeably slower than on the host.
 
@@ -161,9 +161,9 @@ npm run native:build      # compiles the .node addon + JS wrappers for the host 
 npm run native:install    # builds and stages @gpuix-svelte/native into node_modules/@gpuix-svelte/
 ```
 
-Local Rust compilation requires the toolchain channel pinned in upstream `rust-toolchain.toml`
-(1.97.1). On macOS with Xcode 26+, run `xcodebuild -downloadComponent MetalToolchain` once so
-`gpui_apple` can compile Metal shaders.
+Local Rust compilation requires the toolchain channel pinned in upstream `rust-toolchain.toml`. On
+macOS with Xcode 26+, run `xcodebuild -downloadComponent MetalToolchain` once so `gpui_apple` can
+compile Metal shaders.
 
 [`.github/workflows/_build-native.yml`](../.github/workflows/_build-native.yml) cross-compiles all
 four desktop targets plus the browser WebAssembly build (`wasm32-unknown-unknown` with

@@ -8,7 +8,7 @@ import type { PathPromptOptions } from '@gpuix-svelte/native';
 import { get_native, node_of, on_selection_change, set_on_native, set_viewport_observer, with_native_id } from './renderer.ts';
 import { set_titlebar_title } from './titlebar.ts';
 import { MEDIA_FEATURES, media_matches, parse_media_query } from './media.ts';
-import type { MediaQueryState, Native, PixelFormat, ShadowNode, WindowNative } from './types.ts';
+import type { MediaQueryState, Native, PixelFormat, ShadowNode, WindowNative, WindowState } from './types.ts';
 import { createSubscriber } from 'svelte/reactivity';
 import {
 	observeSelectedText,
@@ -23,7 +23,7 @@ import {
 	type WindowResizeEdge,
 	type WindowSize,
 	type WindowSizeHost,
-	type WindowState
+	type WindowState as NativeWindowState
 } from '@gpuix-svelte/native/host';
 
 /** A shadow node, from `{@attach}` or `use:`. */
@@ -115,7 +115,8 @@ export async function prompt_for_paths(options?: PathPromptOptions): Promise<str
 	// The dialog disables the window it belongs to, so the size and state read here hold until it closes.
 	if (open_dialogs === 0) {
 		size_under_dialog = read_native((n) => (n as WindowNative).getWindowSize?.() ?? null);
-		state_under_dialog = read_native((n) => (n as WindowNative).getWindowState?.() ?? null);
+		const current_native = get_native();
+		state_under_dialog = read_window_state_raw() ?? (current_native ? cached_state.get(current_native) ?? null : null);
 	}
 	open_dialogs++;
 	try {
@@ -324,9 +325,12 @@ const DEFAULT_WINDOW_STATE: WindowState = {
 	active: false
 };
 
-function clone_window_state(state: WindowState): WindowState {
+/** Last successful state per native instance, so a transient UI-thread timeout does not flash `'server'`. */
+const cached_state = new WeakMap<Native, WindowState>();
+
+function normalize_window_state(state: NativeWindowState | WindowState): WindowState {
 	return {
-		decorations: state.decorations,
+		decorations: state.decorations === 'client' ? 'client' : 'server',
 		tiling: { ...state.tiling },
 		controls: { ...state.controls },
 		maximized: state.maximized,
@@ -352,22 +356,31 @@ function same_window_state(a: WindowState, b: WindowState): boolean {
 	);
 }
 
-/** Raw native window state, or null when the renderer has no `getWindowState` (headless, wasm, or closing). */
+/** Raw native window state, or null when the renderer has no `getWindowState` (headless, wasm, or uninitialized/closing). */
 export function read_window_state_raw(): WindowState | null {
-	if (state_under_dialog) return clone_window_state(state_under_dialog);
+	if (state_under_dialog) return normalize_window_state(state_under_dialog);
+	const current = get_native();
 	const raw = read_native((n) => {
 		try {
 			return (n as WindowNative).getWindowState?.() ?? null;
-		} catch {
-			// The platform window may not be initialized yet or may be closing.
-			return null;
+		} catch (error) {
+			// Window may not be initialized yet or may be closing.
+			if (/^Timed out after|GPUI (window|application|UI thread)/.test((error as Error).message)) return null;
+			throw error;
 		}
 	});
-	return raw ? clone_window_state(raw) : null;
+	if (!raw) return null;
+	const normalized = normalize_window_state(raw);
+	if (current) cached_state.set(current, normalized);
+	return normalized;
 }
 
 function read_window_state(): WindowState {
-	return read_window_state_raw() ?? clone_window_state(DEFAULT_WINDOW_STATE);
+	const raw = read_window_state_raw();
+	if (raw) return raw;
+	const current = get_native();
+	const cached = current ? cached_state.get(current) : undefined;
+	return cached ? normalize_window_state(cached) : normalize_window_state(DEFAULT_WINDOW_STATE);
 }
 
 const state_watchers = new Set<(state: WindowState) => void>();
@@ -376,27 +389,38 @@ let last_state: WindowState | null = null;
 
 /** Polls `getWindowState` every 100 ms while at least one watcher is active; shared by `window_state` and the built-in titlebar. */
 export function watch_window_state(callback: (state: WindowState) => void): () => void {
-	state_watchers.add(callback);
-	if (stop_state === null) {
-		last_state = read_window_state();
-		callback(last_state);
-		const timer = setInterval(() => {
-			const next = read_window_state();
-			if (last_state && same_window_state(last_state, next)) return;
-			last_state = next;
-			for (const watcher of state_watchers) watcher(next);
-		}, 100);
-		stop_state = () => clearInterval(timer);
-	} else {
-		callback(last_state!);
-	}
-	return () => {
+	const unsubscribe = () => {
 		state_watchers.delete(callback);
 		if (state_watchers.size > 0) return;
 		stop_state?.();
 		stop_state = null;
 		last_state = null;
 	};
+	state_watchers.add(callback);
+	if (stop_state === null) {
+		last_state = read_window_state();
+		// Assign `stop_state` before invoking `callback` so a re-entrant subscription shares the one timer.
+		const timer = setInterval(() => {
+			const next = read_window_state();
+			if (last_state && same_window_state(last_state, next)) return;
+			last_state = next;
+			for (const watcher of [...state_watchers]) {
+				try {
+					watcher(next);
+				} catch (error) {
+					console.error('[gpuix-svelte] window_state watcher failed:', error);
+				}
+			}
+		}, 100);
+		stop_state = () => clearInterval(timer);
+	}
+	try {
+		callback(last_state!);
+	} catch (error) {
+		unsubscribe();
+		throw error;
+	}
+	return unsubscribe;
 }
 
 const size = polled(readWindowSize, (_host, callback) => watch_size(callback));

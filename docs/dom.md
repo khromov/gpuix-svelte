@@ -160,9 +160,9 @@ is the DOM element.
   the width, height and orientation ones apply too ([Styling](styling.md#media-queries)), so a
   shared component can use both.
 - `set_window_title(t)` sets `document.title`; `activate_window()` calls `window.focus()`;
-  `close_window()` calls `window.close()`; `toggle_fullscreen()` uses the Fullscreen API;
-  `minimize_window()`, `zoom_window()`, `start_window_move()` and `start_window_resize()` do
-  nothing.
+  `close_window()` calls `window.close()` (browsers ignore this for tabs not opened by script);
+  `toggle_fullscreen()` uses the Fullscreen API; `minimize_window()`, `zoom_window()`,
+  `start_window_move()` and `start_window_resize()` do nothing.
 - `focus_element(node)`, `focused_element()`, `blur()`, `focus_next()`, `focus_previous()`,
   `focus_next_within(node)` and `focus_previous_within(node)` use the document's focus and walk
   the usual tab stops (links, buttons, fields, `tabindex`).

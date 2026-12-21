@@ -1,18 +1,14 @@
 name: _build-native
 
 # Reusable workflow: cross-compiles `@gpuix-svelte/native` (4 desktop targets + browser wasm) from
-# `patches/upstream.json` + `patches/`, packs all 5 npm tarballs, verifies them on all 4 desktop
-# platforms under Node and Bun, and optionally publishes them to npm.
+# `patches/upstream.json` + `patches/`, packs all 5 npm tarballs, and verifies them on all 4 desktop
+# platforms under Node and Bun. Kept strictly read-only (`contents: read`) so OIDC `id-token: write`
+# only ever lives in `native.yml`'s dedicated `publish` job.
 on:
   workflow_call:
-    inputs:
-      publish:
-        description: Publish the verified tarballs to npm
-        type: boolean
-        default: false
-    secrets:
-      NPM_TOKEN:
-        required: false
+
+permissions:
+  contents: read
 
 env:
   MACOSX_DEPLOYMENT_TARGET: "10.13"
@@ -112,6 +108,7 @@ jobs:
         with:
           name: bindings-${{ matrix.settings.target }}
           path: .native-build/gpuix/packages/native/${{ matrix.settings.nodeFile }}
+          include-hidden-files: true
           if-no-files-found: error
 
       - name: Upload generated JS loaders and types
@@ -123,6 +120,7 @@ jobs:
             .native-build/gpuix/packages/native/index.js
             .native-build/gpuix/packages/native/index.cjs
             .native-build/gpuix/packages/native/index.d.ts
+          include-hidden-files: true
           if-no-files-found: error
 
   build-wasm:
@@ -136,10 +134,17 @@ jobs:
       - name: Prepare patched upstream checkout
         run: bun scripts/native.ts prepare
 
+      - name: Read pinned wasm Rust nightly
+        id: wasm
+        shell: bash
+        run: |
+          echo "toolchain=$(bun -e "console.log(require('./patches/upstream.json').wasmNightlyToolchain)")" >> "$GITHUB_OUTPUT"
+          echo "bindgen=$(bun -e "console.log(require('./patches/upstream.json').wasmBindgenVersion)")" >> "$GITHUB_OUTPUT"
+
       - name: Install nightly Rust for wasm
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: nightly
+          toolchain: ${{ steps.wasm.outputs.toolchain }}
           target: wasm32-unknown-unknown
           components: rust-src
           cache: false
@@ -151,15 +156,22 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
             .native-build/gpuix/packages/native/target/wasm32-unknown-unknown/
-          key: native-wasm-cargo-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
+          key: native-wasm-cargo-${{ steps.wasm.outputs.toolchain }}-${{ steps.wasm.outputs.bindgen }}-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
           restore-keys: |
+            native-wasm-cargo-${{ steps.wasm.outputs.toolchain }}-${{ steps.wasm.outputs.bindgen }}-
             native-wasm-cargo-
 
       - name: Install wasm-bindgen CLI
+        shell: bash
         run: |
-          VERSION=$(bun -e "console.log(require('./patches/upstream.json').wasmBindgenVersion)")
-          cargo install wasm-bindgen-cli --version "$VERSION" --locked
+          VERSION="${{ steps.wasm.outputs.bindgen }}"
+          if command -v wasm-bindgen >/dev/null 2>&1 && wasm-bindgen --version | grep -qx "wasm-bindgen ${VERSION}"; then
+            echo "wasm-bindgen ${VERSION} already cached"
+          else
+            cargo install wasm-bindgen-cli --version "$VERSION" --locked
+          fi
 
       - name: Build browser wasm
         run: bun scripts/native.ts build-wasm --skip-prepare
@@ -169,6 +181,7 @@ jobs:
         with:
           name: native-wasm
           path: .native-build/gpuix/packages/native/wasm/
+          include-hidden-files: true
           if-no-files-found: error
 
   package:
@@ -272,34 +285,3 @@ jobs:
             bun scripts/native.ts verify-tarballs .native-tarballs
           fi
         shell: bash
-
-  publish:
-    name: publish to npm
-    if: inputs.publish
-    needs: [package, verify]
-    runs-on: ubuntu-latest
-    # OIDC trusted publishing for @gpuix-svelte/native and its 4 platform packages (matching release.yml).
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Download packaged tarballs
-        uses: actions/download-artifact@v4
-        with:
-          name: native-tarballs
-          path: .native-tarballs
-
-      - name: Publish @gpuix-svelte/native tarballs to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: bun scripts/native.ts publish --tarballs .native-tarballs

@@ -252,16 +252,53 @@ check(
 	[0, false, 768, 768]
 );
 check(
-	'window_state reports server decorations and zero tiling in the DOM',
+	'window_state reports server decorations, stable zero tiling, and boolean active in the DOM',
 	[
 		dom.window_state.decorations,
 		dom.window_state.maximized,
 		dom.window_state.fullscreen,
 		dom.window_state.tiling,
+		dom.window_state.tiling === dom.window_state.tiling,
 		typeof dom.window_state.active
 	],
-	['server', false, false, { top: false, right: false, bottom: false, left: false }, 'boolean']
+	['server', false, false, { top: false, right: false, bottom: false, left: false }, true, 'boolean']
 );
+{
+	writeFileSync(
+		join(tmp, 'State.svelte'),
+		`<script>
+	import { window_state } from 'gpuix-svelte';
+</script>
+<div testid="win-state">{window_state.active}/{window_state.fullscreen}</div>
+`
+	);
+	let has_focus = true;
+	let fs_el: Element | null = null;
+	const orig_has_focus = document.hasFocus;
+	const orig_fs = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+	document.hasFocus = () => has_focus;
+	Object.defineProperty(document, 'fullscreenElement', { get: () => fs_el, configurable: true });
+	const State = (await import(compile_for_dom(join(tmp, 'State.svelte')))).default;
+	const host = document.createElement('div');
+	document.body.append(host);
+	const mounted = mount(State, { target: host });
+	flushSync();
+	const before = text('win-state');
+	has_focus = false;
+	window.dispatchEvent(new Event('blur'));
+	flushSync();
+	const blurred = text('win-state');
+	fs_el = document.documentElement;
+	document.dispatchEvent(new Event('fullscreenchange'));
+	flushSync();
+	const full = text('win-state');
+	unmount(mounted as never);
+	host.remove();
+	document.hasFocus = orig_has_focus;
+	if (orig_fs) Object.defineProperty(document, 'fullscreenElement', orig_fs);
+	else delete (document as unknown as Record<string, unknown>).fullscreenElement;
+	check('window_state.active and fullscreen react to blur/focus and fullscreenchange in the DOM', [before, blurred, full], ['true/false', 'false/false', 'false/true']);
+}
 {
 	let closed = 0;
 	const orig_close = window.close;
@@ -584,4 +621,4 @@ unmount(rtl as never);
 rtl_host.remove();
 
 rmSync(tmp, { recursive: true, force: true });
-finish('dom', 100);
+finish('dom', 101);

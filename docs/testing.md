@@ -153,7 +153,7 @@ straight after a click sees the result. The window takes focus like any other. O
 no caret, and window key handlers see `editing: false` while you type into it.
 
 Any language can drive it. Requests and replies are SSE `data:` frames of JSON with numeric ids
-(the method names are exported as `methods` from `@gpuix/native/automation`), and a request that
+(the method names are exported as `methods` from `@gpuix-svelte/native/automation`), and a request that
 can't be parsed but carries an id gets a `Protocol` error back:
 
 ```sh

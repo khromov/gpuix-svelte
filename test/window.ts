@@ -53,9 +53,11 @@ await until(() => insets_text() === '55/true/28');
 check('an IME inset shows the keyboard and shrinks the visible height', insets_text(), '55/true/28');
 
 let state_calls = 0;
+let fail_state = false;
 Object.assign(first.native, {
 	getWindowState: () => {
 		state_calls++;
+		if (fail_state) throw new Error('Timed out after 2 seconds waiting for UI thread');
 		return {
 			decorations: 'client',
 			tiling: { top: false, right: false, bottom: false, left: true },
@@ -68,6 +70,11 @@ Object.assign(first.native, {
 });
 await until(() => state_text() === 'client/true/true/true');
 check('window_state changes reach the template within a poll', state_text(), 'client/true/true/true');
+
+fail_state = true;
+await wait(200);
+check('a transient UI-thread timeout keeps the last known window_state instead of flashing server defaults', [state_text(), window_state.decorations], ['client/true/true/true', 'client']);
+fail_state = false;
 
 // Window chrome actions are no-ops headlessly and forward to native when present.
 close_window();
@@ -128,4 +135,4 @@ second.native.getWindowSize = () => ({ width: 654, height: 210 });
 await until(() => size_text() === '654x210');
 check('and the poll is running again', size_text(), '654x210');
 
-finish('window', 20);
+finish('window', 21);
