@@ -40,7 +40,28 @@ work for class rules, which are translated the same way.
   declares one for itself and what is inside it (`.card { --token: #fff; }`,
   `style="--token: #fff"`), and from a style prop on a component (`<Card --token="#fff" />`). See
   [Theming with CSS variables](#theming-with-css-variables).
-- Any CSS colour syntax: hex, `rgb()`, `hsl()`, named colours.
+- Hex, named colours, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and
+  relative colours (`oklch(from red l c h / 0.5)`). Colours outside sRGB are clipped to it. `color()`
+  paints nothing, and neither does `currentcolor` outside a shadow, so a border needs a colour of its own.
+- `color-mix()` of a colour and `transparent`, in any space, which is how Tailwind writes an opacity
+  modifier (`bg-primary/50`). A mix of two colours is dropped with a warning.
+- `calc()` and the other CSS math functions (`min()`, `max()`, `clamp()`, `round()`, `abs()` and the
+  rest), worked out after the `var()`s in them resolve. One mixing `%` with a length
+  (`calc(100% - 1px)`) has no answer and is dropped, and so is one adding a bare `0` to a length
+  (`calc(2px + 0)`), as in a browser.
+- `box-shadow`, any number of layers, `inset` included, the first painted on top as in CSS. A layer
+  coloured `currentcolor`, faded or not (`ring-current/50`), is painted black, since there is no
+  current colour to hand it.
+- `background` or `background-image` as a `linear-gradient()`: an angle or `to <side>`, an optional
+  `in oklab` / `in srgb`, and its stops. GPUI paints two stops, so with more, the first and last are
+  kept and a warning says how many went. GPUI stretches the angle to the box's shape, so on a box that
+  isn't square, any direction but a side's runs differently than in a browser: a corner
+  (`to bottom right`) is read as 45° and then stretched, which on a 293×122 box puts the other two
+  corners at 16% and 84% rather than halfway. On Windows, native 0.11 paints an `in oklab` gradient
+  (Tailwind's `bg-linear-*` default) darker between its stops than macOS does, black to white
+  reaching 3 of 255 halfway rather than 100, because its DirectX shader has two sRGB conversions
+  the wrong way round; `in srgb` matches. GPUI paints one fill, so a gradient takes the place of the
+  `background-color` under it, and `background-image: none` brings the colour back.
 - `display: flex | grid` and the flexbox properties, `position: absolute`,
   `overflow: hidden | scroll | auto`, `opacity`, `cursor`, `white-space`, `text-overflow`,
   `font-size`, `font-family`, `font-weight`, `text-align`, `text-decoration` and
@@ -53,8 +74,9 @@ work for class rules, which are translated the same way.
   anything.
 - Shorthands GPUI has no field for: `flex: 1` (use `flex-grow: 1` with `flex-basis: 0`, which is
   what `flex: 1` means), `border: 1px solid #fff` (use `border-width` and `border-color`),
-  `font: 12px Menlo`, `background` with anything but a single colour, and `box-shadow`. A
-  `background: linear-gradient(...)` paints nothing but still blocks clicks to what is behind it.
+  `font: 12px Menlo`, and `background` with anything but a single colour or a `linear-gradient()`
+  (`radial-gradient()`, `url()`). Unsupported gradients are dropped before reaching GPUI; a
+  non-gradient unsupported `background` such as `url()` paints nothing but still blocks clicks to what is behind it.
 - Unitless `line-height`: `line-height: 1.5` means 1.5 px, so give it a unit.
 - A bare number on a property that takes a word or a colour (`color: 123456`, `background: 0`) is
   dropped with a warning.
@@ -91,8 +113,8 @@ Values are logical pixels unless noted, and `rem` is 16 px, GPUI's fixed rem siz
 keywords are recognised.
 
 - Layout: `display: flex | grid`; `flex-direction: row | column`;
-  `flex-wrap: wrap | wrap-reverse | nowrap`; `flex-grow`, `flex-shrink`, `flex-basis`; `gap`,
-  `row-gap`, `column-gap`.
+  `flex-wrap: wrap | wrap-reverse | nowrap`; `flex-grow`, `flex-shrink`, `flex-basis` (a length, or
+  `auto`, GPUI's default, which undoes an earlier basis); `gap`, `row-gap`, `column-gap`.
 - Alignment: `align-items: center | start | end | stretch | baseline`;
   `align-self: center | start | end | stretch | baseline`;
   `align-content: center | start | end | space-between | space-around | space-evenly | stretch | normal`;
@@ -404,8 +426,9 @@ A variable declared on an element, in a class rule or its inline `style`, belong
 and to everything inside it, child components included. There it outranks `:root` and
 `set_css_vars()`, an `!important` declaration in `:root` too, and where two elements around a
 reader declare the same variable, the nearer one wins. That is a browser's inheritance, so the DOM
-build draws the same thing. The cards below borrow `--panel`, `--ink` and `--raised` from the
-palette above and set a `--tint` of their own:
+build draws the same thing. A variable declared `initial` is unset, as in CSS: `var()` takes its
+fallback or drops the declaration, and no warning says it is undefined. The cards below borrow
+`--panel`, `--ink` and `--raised` from the palette above and set a `--tint` of their own:
 
 ```svelte demo scoped
 <script>
@@ -595,6 +618,97 @@ rules. The window is read through the one poll `window_size` uses, every 100 ms 
 depends on a query, and the dependent elements are restyled only when a query's answer changes.
 `media_query('(max-width: 700px)')` in the [Guide](guide.md#media-queries) answers the same
 question from JavaScript.
+
+## Tailwind CSS
+
+`gpuix-svelte/tailwind` builds a Tailwind CSS v4 stylesheet for a window. Install the four optional
+peer dependencies (`tailwindcss`, `@tailwindcss/node`, `@tailwindcss/oxide` and `lightningcss`) beside
+gpuix-svelte, then build and register the sheet before rendering:
+
+```ts
+import { render } from 'gpuix-svelte';
+import { root_style, tailwind } from 'gpuix-svelte/tailwind';
+import App from './App.svelte';
+
+const sheet = await tailwind('./app.css', { sources: ['./src'] });
+render(App, { title: 'My app', rootStyle: root_style(sheet) });
+```
+
+`app.css` is the stylesheet a web build would use (`@import 'tailwindcss';`, `@theme`, `:root`
+variables), and `sources` are the directories scanned for class names. Relative paths resolve against
+`process.cwd()`, so pass `fileURLToPath(new URL('./app.css', import.meta.url))` when the entry may run
+from another directory. Tailwind compiles it as for a browser, then each utility in `@layer utilities`
+becomes a one-class rule in a global sheet, ranked in Tailwind's order whatever order the `class`
+attribute names them in (only one Tailwind sheet may be registered at a time; calling `use_tailwind()`
+again replaces the previous sheet). Theme values are inlined rather than exposed as `:root` variables,
+so a component's `<style>` block cannot read `var(--color-blue-500)`, except a theme variable that a
+`:root` or class rule declares again (`.dark { --color-brand: #000 }`), which stays a variable so that
+rule reaches the utilities reading it. The app's own `:root` variables
+and Tailwind's composition variables (`--tw-shadow`, `--tw-ring-color`, the gradient stops) stay
+variables, so `shadow-sm ring-2 ring-ring/50` or `bg-linear-to-r from-a to-b` compose per element as
+in a browser, and a `.dark` class declaring a palette switches what is inside it (its other
+declarations, such as a `color`, are not followed; nor is `:root.dark`). `sheet.dropped`
+lists the utilities in your sources that can't reach GPUI (rules outside `@layer utilities`, `@container`
+and `@starting-style` are ignored), and `sheet.approximated` the ones that render differently, with why.
+`@supports` blocks are currently walked unconditionally.
+
+How the rest of this page applies to Tailwind:
+
+- `hover:`, `active:`, `focus-visible:` and breakpoints (`md:`, `max-lg:`, `min-[600px]:`) work.
+  `focus:` reads as `focus-visible:`, because GPUI reports keyboard focus only. A state utility that
+  declares a variable (`focus-visible:ring-ring/50`) has it renamed for its state, so it still colours
+  a ring or shadow declared under that same state (a state-only colour override without the painting
+  utility under that state, such as `ring-2 hover:ring-red-500`, is dropped).
+- A variant whose selector is an ancestor class (`dark:` through `@custom-variant dark (&:is(.dark *))`
+  or Tailwind's `@custom-variant dark (&:where(.dark, .dark *))`) works inside an element with that
+  class, and in both forms on the `.dark` element itself, which a browser does only for the
+  `:where(.dark, .dark *)` one. Outside it the declaration reads a marker variable that `:root`
+  declares `initial`, so it drops quietly.
+- Every other variant needs a selector GPUI can't match and is dropped: `group-*`, `peer-*`, `data-*`,
+  `aria-*`, `has-*`, `first:`/`last:`/`odd:`, `disabled:`, `placeholder:`, `*:`, `[&_svg]:`, `before:`/`after:`.
+- `hidden` is `visibility: hidden` with `position: absolute`, so it paints nothing and takes no room: GPUI has
+  no `display: none`. A display utility under a breakpoint or state (`hidden sm:inline`, `hidden md:flex`,
+  even a display GPUI lacks) emits a compound rule that only matches alongside an earlier `hidden`,
+  putting back the position and visibility the element would have without it: `fixed hidden md:flex`
+  stays fixed and `invisible hidden md:flex` invisible, while a later hide (`sm:flex lg:hidden`) still
+  wins where it applies. `{#if}` remains the real way to take something out.
+- `static` and `sticky` read as `relative`, so `fixed md:static` puts a drawer back in the flow on desktop
+  (note `sticky` with offsets like `top-16` shifts the element statically by 64 px).
+- `space-x-*` and `space-y-*` select the children, so bare `space-x-*`/`space-y-*` utilities (numeric,
+  `px`, or `px`/`rem` arbitrary values, without variants) become a `column-gap`, or a flex column with a `row-gap`.
+- What the base layer's `*` rule sets (`border-color`, `outline-color`, `scrollbar-color`,
+  `scrollbar-width`) is repeated on each utility that needs it, since GPUI inherits none of them.
+  Without a `border-color` there, Tailwind's border is `currentColor`, which GPUI can't follow, so it
+  takes the `body` text colour (black without one) and the utility is listed in `sheet.approximated`.
+  `html` and `body` rules come back through `root_style(sheet)`, which keeps the root filling the window, and a system font stack is left to GPUI's
+  default font: GPUI takes one family, which has to be one it can load.
+- A `text-*` size brings its line height in pixels; a unitless `leading-*` is dropped, as GPUI would
+  read it as pixels.
+- Tailwind's composition variables are declared with `@property { inherits: false }`, and gpuix-svelte
+  inherits every variable, so a child that reads one it doesn't set (a `ring-1` inside a `shadow-md`)
+  sees its parent's.
+- Whole-size translates (`-translate-x-full`, `-translate-y-full`) map to `visibility: hidden` and
+  `translate-*-0` restores `visibility: visible` when paired with them, so off-canvas drawers toggle;
+  other `translate-*`, `transition`, `animate-*`, `transform`/`scale-*`/`rotate-*`, `z-*`, `tracking-*`,
+  `italic`, `uppercase`, `mx-auto`, `left-1/2`, `col-span-*` and arbitrary values in `em`, `vh` or `vw`
+  have nothing in GPUI to land on and are dropped.
+- The sheet is built once at startup: `render_hot` does not rebuild it when a component adds new class
+  names during development.
+
+For a **hybrid or SvelteKit app** (the DOM build), add Tailwind the standard web way —
+`npx sv add tailwindcss` (or wire `@tailwindcss/vite` in `vite.config.ts`) — and share the same
+`app.css` and `.svelte` components with the desktop entry. `gpuix-svelte/tailwind` resolves to a
+typed no-op without the `svelte-custom-renderer` condition, so DOM bundles never load
+`@tailwindcss/node`, `@tailwindcss/oxide`, `lightningcss` or the GPUI renderer. Run
+`npm run demo:tailwind` and `npm run demo:tailwind-dom` to see `examples/tailwind` running the same
+component and stylesheet on both targets.
+
+On **GPUI's WebAssembly build** (`demo:web`, `svelte-custom-renderer` + `browser`), compiling CSS is
+unavailable because Tailwind's compiler needs Node and native addons, so `flatten()`, `build_tailwind()`
+and `tailwind()` return an empty sheet. `use_tailwind(sheet)` and `root_style(sheet)` still work with
+a prebuilt `TailwindSheet` JSON generated ahead of time on Node or Bun. **Standalone compiled binaries**
+(`gpuix-svelte build`) are not yet wired to bundle Tailwind's native addons or prebuilt-sheet entry, so
+calling `tailwind()` there is unsupported today.
 
 ## Seeing it for yourself
 

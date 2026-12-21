@@ -3,7 +3,7 @@ const RULES: Record<string, string> = {
 	button: 'display:block;margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:inherit;appearance:none'
 };
 
-/** `:where()` has no specificity, so every rule of the app's outranks the reset. */
-export const RESET_CSS = Object.entries(RULES)
+/** Layered first in `<head>` with `:where()`, so unlayered CSS and `@layer utilities` (Tailwind v4) both outrank the reset. */
+export const RESET_CSS = `@layer{${Object.entries(RULES)
 	.map(([selector, declarations]) => `:where(${selector}){${declarations}}`)
-	.join('');
+	.join('')}}`;

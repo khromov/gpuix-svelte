@@ -193,7 +193,7 @@ check('a var() resolving to rem or auto gets the same treatment', parse_css_text
 });
 
 // Every value dropped below has to say so, once per property key for the life of the
-// process — which is why `box-shadow: none` is silent, boxShadow having warned already.
+// process.
 const dropped: string[] = [];
 const warn = console.warn;
 console.warn = (message) => dropped.push(String(message));
@@ -201,7 +201,10 @@ console.warn = (message) => dropped.push(String(message));
 // `em` would need the inherited font size, and a `vh` in a compiled class rule could never follow a resize.
 check('unsupported unit is dropped, not shipped', parse_css_text('font-size: 1em'), {});
 check('so are viewport units', parse_css_text('height: 50vh; width: 10vw'), {});
-check('multi-value box-shadow is dropped', parse_css_text('box-shadow: 0 2px 4px rgba(0,0,0,.2)'), {});
+check('box-shadow parses into the shadow list GPUI takes', parse_css_text('box-shadow: 0 2px 4px rgba(0,0,0,.2)'), {
+	boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadRadius: 0, color: 'rgba(0,0,0,.2)' }]
+});
+check('a box-shadow it cannot read is dropped', parse_css_text('box-shadow: 0 2px 1em #000'), {});
 // GPUI types these as bare `f64`, so `auto` and `%` are just as fatal as `1em`.
 check('auto never reaches a pixel-only key', parse_css_text('margin: 0 auto'), {
 	marginTop: 0,
@@ -212,7 +215,7 @@ check('the slash of border-radius is dropped, and with it the two corners it fil
 	borderTopLeftRadius: 10,
 	borderBottomRightRadius: 20
 });
-check('box-shadow keywords are dropped too', parse_css_text('box-shadow: none'), {});
+check('box-shadow: none clears the list', parse_css_text('box-shadow: none'), { boxShadow: [] });
 check('percent still works where GPUI takes one', parse_css_text('max-width: 80%'), {
 	maxWidth: '80%'
 });
@@ -244,7 +247,7 @@ const box = renderer.createElement('div');
 renderer.setAttribute(
 	box,
 	'style',
-	'padding: 12px 24px; border-radius: 4px 8px; font-size: 1rem; margin: 0 auto; box-shadow: none'
+	'padding: 12px 24px; border-radius: 4px 8px; font-size: 1rem; margin: 0 auto; box-shadow: 0 1px 2px #000, inset 0 0 0 1px oklch(1 0 0); background: linear-gradient(to right in oklab, #000, color-mix(in oklab, #fff 50%, transparent))'
 );
 renderer.insert(root, box, anchor);
 const label = renderer.createElement('text');
@@ -315,7 +318,9 @@ const refused = (key: string, value: unknown) => {
 	}
 };
 console.warn = () => {};
-check('no keyword reaches any pixel-only key, each of which native would refuse it on', PIXEL_ONLY.filter((key) => key in parse_css_text(`${key}: auto`) || !refused(key, 'auto')), []);
+// What ships is the JSON, which leaves out the `undefined` that `flex-basis: auto` resets an earlier basis with.
+const ships = (css: string, key: string) => key in JSON.parse(JSON.stringify(parse_css_text(css)));
+check('no keyword reaches any pixel-only key, each of which native would refuse it on', PIXEL_ONLY.filter((key) => ships(`${key}: auto`, key) || !refused(key, 'auto')), []);
 check('no number reaches any text key, each of which native would refuse it on', TEXT_ONLY.filter((key) => key in parse_css_text(`${key}: 123456`) || !refused(key, 123456)), []);
 check(
 	'every dimension key takes % and auto, reads intrinsic sizes as auto, and keeps out a length native would refuse',
@@ -344,4 +349,4 @@ check('a var() resolves to pixels and a fallback auto to scroll', [style_of('the
 check('max-content and fit-content() override as auto', [style_of('sized').width ?? null, style_of('sized').minWidth ?? null], [null, null]);
 check('so the box sizes to its text', parity.native.getElementBounds(find_test_id('sized')!.id)!.width < 300, true);
 
-finish('style', 59);
+finish('style', 60);

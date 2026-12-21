@@ -409,6 +409,7 @@ function class_rules(el: ShadowNode): readonly ClassRule[] {
 			(matched ??= []).push(rule);
 		}
 	}
+	if (matched?.some((rule) => rule.order !== undefined)) matched.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
 	return matched ?? NO_RULES;
 }
 

@@ -6,6 +6,7 @@
 
 import type { StyleDesc } from '@gpuix/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
+import { evaluate_math, fade_color_mix, has_math, parse_box_shadow, parse_linear_gradient, split_top } from './css-values.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
 export const set_of =
@@ -119,7 +120,7 @@ const BOOLEAN = set_of<Only<boolean>>()(['keyboardFocusDim']);
 const RATIO = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*\/\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)))?$/;
 
 /** GPUI paints a thumb and no track, so only the first colour of `scrollbar-color: thumb track` applies. */
-const FIRST_COLOR = /^(?:[^\s(]+\([^)]*\)|\S+)/;
+const first_color = (value: string) => split_top(value, ' ')[0] ?? value;
 
 /** GPUI takes one family and matches its name exactly, so a list or a quoted name would match no font. */
 const FIRST_FAMILY =
@@ -135,8 +136,36 @@ const PSEUDO_ATTRS = [
 	['focusVisible', 'focus-visible']
 ] as const;
 
-/** A struct on the Rust side — CSS text can never produce one. */
+/** A struct on the Rust side — `boxShadow` is parsed in `assign_struct` before this runs; the pseudo styles stay rejected as declarations. */
 const NEVER = set_of<Exclude<keyof StyleDesc, Takes<string | number | boolean>>>()(['boxShadow', 'hover', 'active', 'focusVisible']);
+
+/** Every key CSS text reaches: all but the nested pseudo styles, plus what `expand` and `assign_struct` take apart. */
+const REACHABLE = new Set([...NUMBER_ONLY, ...TEXT_ONLY, ...BOOLEAN, ...DIMENSION, 'fontWeight', 'boxShadow', 'backgroundImage', 'inset']);
+
+/** The words native's `apply_styles` matches for its keyword keys; `visible` undoes a `hidden` by being anything else, and `overflow: auto` reads as `scroll`. */
+const KEYWORDS: Readonly<Record<string, ReadonlySet<string> | undefined>> = Object.fromEntries(
+	Object.entries({
+		display: 'flex grid',
+		flexDirection: 'row column',
+		flexWrap: 'wrap wrap-reverse nowrap',
+		alignItems: 'center start flex-start end flex-end stretch baseline',
+		alignSelf: 'center start flex-start end flex-end stretch baseline',
+		alignContent: 'center start flex-start end flex-end between space-between around space-around evenly space-evenly stretch normal',
+		justifyContent: 'center start flex-start end flex-end between space-between around space-around evenly space-evenly',
+		position: 'relative absolute fixed',
+		overflow: 'hidden scroll auto visible',
+		overflowX: 'hidden scroll auto visible',
+		overflowY: 'hidden scroll auto visible',
+		borderStyle: 'solid dashed',
+		textAlign: 'left center right start',
+		whiteSpace: 'nowrap normal',
+		textOverflow: 'ellipsis ellipsis-start',
+		textDecoration: 'underline line-through none',
+		visibility: 'hidden visible',
+		pointerEvents: 'none auto',
+		userSelect: 'none text auto'
+	}).map(([key, words]) => [key, new Set(words.split(' '))])
+);
 
 /** GPUI has no `inset` field, so that one expands even when it holds one value. */
 const BOX: Record<string, string[] | undefined> = {
@@ -278,6 +307,8 @@ const cyclic = new Set<Resolving>();
  */
 function resolve_var(name: string, from: Scope | null): string | undefined {
 	const [value, at] = declared(name, from);
+	// `initial` is CSS's guaranteed-invalid value: unset for `var()`, but declared, so the commit warns about nothing.
+	if (value !== undefined && /^\s*initial\s*$/i.test(value)) return undefined;
 	if (value === undefined || !value.includes('var(')) return value;
 
 	const index = resolving.findIndex((entry) => entry[0] === name && entry[1] === at);
@@ -375,27 +406,119 @@ function accepts(key: string, value: StyleValue) {
 	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
 }
 
+/** What no variable can make paintable: `bg-radial` holds its stops in one, but not its function. */
+const UNPAINTED = /(?<![\w-])(?:radial-gradient|conic-gradient|repeating-[\w-]*gradient|url)\(/i;
+
+/** Set while `supports_declaration` parses, which only wants to know whether anything was dropped. */
+let probing = false;
+let probe_dropped = false;
+
+function warn_once(key: string, message: string) {
+	if (probing || warned.has(key)) return;
+	warned.add(key);
+	console.warn(`[gpuix-svelte] ${message}`);
+}
+
+function drop(key: string, message: string) {
+	if (probing) probe_dropped = true;
+	else warn_once(key, message);
+}
+
+/**
+ * Whether a declaration would reach GPUI, for a sheet built ahead of time such as `gpuix-svelte/tailwind`'s. One that
+ * reads a variable is judged by its property alone, since what it resolves to is only known on the element.
+ */
+export function supports_declaration(property: string, value: string): boolean {
+	const key = camel(property);
+	if (!REACHABLE.has(key) || value.trim() === '') return false;
+	if (value.includes('var(')) return !UNPAINTED.test(value);
+	if (KEYWORDS[key] && !KEYWORDS[key].has(value)) return false;
+	probing = true;
+	probe_dropped = false;
+	try {
+		parse_css_text(`${property}: ${value}`);
+		return !probe_dropped;
+	} finally {
+		probing = false;
+	}
+}
+
+/**
+ * The struct-valued keys CSS text can reach: a shadow list, and a background image, which cascades apart from the
+ * colour (`none` included, so it can take away another rule's gradient) until `resolve_background` makes them one fill.
+ */
+function assign_struct(out: GpuiStyle, key: string, value: string): boolean {
+	if (key === 'boxShadow') {
+		const shadows = parse_box_shadow(value);
+		if (shadows === null) drop(key, `dropped unsupported style value \`${key}: ${value}\``);
+		else put(out, key, shadows);
+		return true;
+	}
+	if (key !== 'background' && key !== 'backgroundImage') return false;
+	// The shorthand resets whichever of colour and image it doesn't name.
+	const shorthand = key === 'background';
+	if (/gradient\(/i.test(value)) {
+		const gradient = parse_linear_gradient(value);
+		if (gradient === null) {
+			drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI paints a linear-gradient() only`);
+			return true;
+		}
+		const { dropped_stops, ...image } = gradient;
+		if (dropped_stops > 0) warn_once(`${key}:stops`, `GPUI paints a gradient's first and last stops only, so \`${value}\` lost ${dropped_stops}`);
+		put(out, 'backgroundImage', image);
+		if (shorthand) put(out, 'backgroundColor', 'transparent');
+	} else if (value.trim().toLowerCase() === 'none') {
+		put(out, 'backgroundImage', 'none');
+		if (shorthand) put(out, 'backgroundColor', 'transparent');
+	} else if (shorthand && typeof coerce(value) === 'string') {
+		put(out, 'backgroundColor', value);
+		put(out, 'backgroundImage', 'none');
+	} else drop(key, `dropped unsupported style value \`${key}: ${value}\`${shorthand ? '' : ' — GPUI paints a linear-gradient() only'}`);
+	return true;
+}
+
+/**
+ * Native paints one fill, from `backgroundColor` before `background`, so a gradient takes the place of the colour
+ * under it. A pseudo style (with `base`) that names either repeats the fill it ends up with, since it replaces the
+ * base one whole: `hover:bg-none` over a gradient shows the colour again.
+ */
+export function resolve_background(style: GpuiStyle, base?: GpuiStyle): GpuiStyle {
+	const touched = 'backgroundImage' in style || 'backgroundColor' in style;
+	const image = 'backgroundImage' in style ? style.backgroundImage : base?.backgroundImage;
+	const color = 'backgroundColor' in style ? style.backgroundColor : base?.backgroundColor;
+	delete style.backgroundImage;
+	if (!touched) return style;
+	if (typeof image === 'object' && image !== null) {
+		style.background = image;
+		delete style.backgroundColor;
+	} else if (base) style.backgroundColor = color ?? 'transparent';
+	return style;
+}
+
 /**
  * A value GPUI's deserializer would reject (`1em`, `12px 24px`, `50%` on a
  * pixel-only key) throws out of `applyBatch` and takes the whole frame with it,
  * so drop it and say so once per property.
  */
 function assign(out: GpuiStyle, key: string, value: string) {
+	if (assign_struct(out, key, value)) return;
+	// GPUI's basis is `auto` unless one is set, so leaving the key out is how `flex: none` undoes an earlier `flex: 1`.
+	if (key === 'flexBasis' && (value === 'auto' || value === 'content')) {
+		put(out, key, undefined);
+		return;
+	}
 	let coerced = coerce(value);
 	if (key === 'aspectRatio') {
 		const ratio = RATIO.exec(value);
 		coerced = ratio ? parseFloat(ratio[1]) / (ratio[2] ? parseFloat(ratio[2]) : 1) : value;
-	} else if (key === 'scrollbarColor') coerced = FIRST_COLOR.exec(value)?.[0] ?? value;
+	} else if (key === 'scrollbarColor') coerced = first_color(value);
 	else if (key === 'fontFamily') coerced = first_family(value) ?? '';
 	else if (BOOLEAN.has(key) && (value === 'true' || value === 'false')) coerced = value === 'true';
 	else if (coerced === 'auto' && OVERFLOW.has(key)) coerced = 'scroll';
 	else if (typeof coerced === 'string' && DIMENSION.has(key) && INTRINSIC.test(coerced)) coerced = 'auto';
 
 	if (!accepts(key, coerced)) {
-		if (!warned.has(key)) {
-			warned.add(key);
-			console.warn(`[gpuix-svelte] dropped unsupported style value \`${key}: ${value}\``);
-		}
+		drop(key, `dropped unsupported style value \`${key}: ${value}\``);
 		return;
 	}
 
@@ -403,7 +526,10 @@ function assign(out: GpuiStyle, key: string, value: string) {
 }
 
 function expand(out: GpuiStyle, key: string, value: string) {
-	const parts = value.split(/\s+/);
+	const targets = BOX[key];
+	if (!targets && key !== 'gap') return false;
+	// By CSS tokens, so `calc(100% - 1px) 4px` is two values.
+	const parts = split_top(value, ' ');
 
 	if (key === 'gap' && parts.length === 2) {
 		assign(out, 'rowGap', parts[0]);
@@ -411,8 +537,7 @@ function expand(out: GpuiStyle, key: string, value: string) {
 		return true;
 	}
 
-	const targets = BOX[key];
-	if (!targets || parts.length > 4 || (parts.length === 1 && key !== 'inset')) return false;
+	if (!targets || parts.length === 0 || parts.length > 4 || (parts.length === 1 && key !== 'inset')) return false;
 
 	const fill = FILL[parts.length - 1];
 	for (let i = 0; i < 4; i++) assign(out, targets[i], parts[fill[i]]);
@@ -469,10 +594,18 @@ export function parse_css_text(css: string | null | undefined, from: Scope | nul
 		// A custom property styles nothing itself: `declare_vars` has it.
 		if (property.startsWith('--')) continue;
 
-		const value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
+		let value = raw.includes('var(') ? substitute_vars(raw, from) : raw;
 		if (value === null) continue;
+		if (has_math(value)) value = evaluate_math(value);
 
 		const key = camel(property);
+		if (/(?<![\w-])color-mix\(/i.test(value)) {
+			value = fade_color_mix(value);
+			if (/(?<![\w-])color-mix\(/i.test(value)) {
+				drop(key, `dropped unsupported style value \`${key}: ${value}\` — GPUI mixes a colour with \`transparent\` only`);
+				continue;
+			}
+		}
 		if (!expand(out, key, value)) assign(out, key, value);
 	}
 
@@ -529,8 +662,8 @@ export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = []
 	merge(style, parse_css_text(attrs.style as string | undefined, el));
 	for (const [key, attr] of PSEUDO_ATTRS) {
 		const inline = attrs[attr] as string | undefined;
-		if (pseudo[key] || inline) style[key] = merge(pseudo[key] ?? {}, parse_css_text(inline, el));
+		if (pseudo[key] || inline) style[key] = resolve_background(merge(pseudo[key] ?? {}, parse_css_text(inline, el)), style);
 	}
 
-	return style;
+	return resolve_background(style);
 }

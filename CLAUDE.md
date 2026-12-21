@@ -620,7 +620,7 @@ user-facing page and `packages/ui/README.md` the npm readme. The design:
   `motion`, `Toaster`'s key, `Select` on Alt+Down).
 - **CSS that holds on both**: no descendant selectors, no `@keyframes` (`Spinner` and `Skeleton` are
   timers), a length `flex-basis` only under a width query (`0` is fine anywhere; GPUI has no `auto`
-  for it), `border-width: 0 0 1px 0` rather than a lone `border-style`, which a browser draws
+  value, so `flex-basis: auto` only leaves the basis out), `border-width: 0 0 1px 0` rather than a lone `border-style`, which a browser draws
   3 px wide, and `position: relative` on any sibling that follows a `position: absolute` one and must
   paint over it, since a browser paints positioned boxes above static ones whatever their order
   (GPUI goes by document order alone; `Slider`'s rail covered its thumb in the DOM).
@@ -771,8 +771,12 @@ Three layers, `src/`:
 
 ```
 render.ts    window lifecycle + frame loop  ─┐
-renderer.ts  shadow tree → GPUI projection   ├─ style.ts (CSS text → GpuiStyle) and events.ts (event names) translate for it
+renderer.ts  shadow tree → GPUI projection   ├─ style.ts (CSS text → GpuiStyle), css-values.ts and events.ts translate for it
 compile.ts   .svelte → JS + the ?v=N buster ─┘
+  css-values.ts    CSS math (@csstools/css-calc), color-mix() with transparent, box-shadow and linear-gradient(), over @csstools' tokenizer
+  tailwind.ts      `gpuix-svelte/tailwind`: Tailwind CSS v4 bridge (4 optional peers: tailwindcss, @tailwindcss/node, @tailwindcss/oxide, lightningcss)
+  tailwind-web.ts  `svelte-custom-renderer` + `browser` entry: real use_tailwind/root_style for prebuilt sheets, compiler no-ops
+  tailwind-dom.ts  DOM default entry: type-only imports, typed no-ops
   compile-core.ts  the compile step itself, no node:* ─ also what the docs' playground runs in the browser
   types.ts     ShadowNode, GpuixEvent, GpuiStyle, Mutation, … ─ re-exported as types from `gpuix-svelte`
   html.d.ts    the gpuixHTML markup namespace ─ `gpuix-svelte/html`
@@ -782,7 +786,7 @@ compile.ts   .svelte → JS + the ?v=N buster ─┘
   index.ts     web.ts plus render_hot ─ the desktop entry
   web.ts       the `browser` condition's entry ─ IS_GPUIX → true
   dom.ts       the entry without `svelte-custom-renderer` ─ the DOM build for Vite / SvelteKit; IS_GPUIX → false
-  reset.ts     the DOM build's CSS reset, one `:where()` rule per tag GPUI draws bare ─ a new alias tag adds its entry here
+  reset.ts     the DOM build's CSS reset, wrapped in an anonymous `@layer` with `:where()` per tag GPUI draws bare (so Tailwind v4's `@layer utilities` outranks it) ─ a new alias tag adds its entry here
   register.ts  Node loader (module.registerHooks) ─ the default
   plugin.ts    Bun loader (Bun.plugin) + Bun.build hooks ─ the `bun:*` scripts, build.ts, scripts/web.ts
   loader-config.ts  RENDERER_MODULE and WRONG_SVELTE ─ no svelte import, so a loader checks the install before compile.ts loads
@@ -1091,8 +1095,22 @@ through sets `set_of` checks against host.d.ts's `StyleDesc`: `NUMBER_ONLY` (`f6
 `opacity`, `flexGrow` and the like, where `1em`, `50%` and `auto` are fatal), `DIMENSION`
 (`width`/`height`/`min*`/`max*`, which take `%` or `auto`), `TEXT_ONLY` (`String`: a value that
 coerced to a number is the fatal one, while native ignores a string it can't read), `BOOLEAN`, and
-`NEVER` (structs CSS text can't build, such as `boxShadow` and the pseudo-style objects). A value
-that fails is dropped with a one-time warning per property. A trailing `!important` is stripped
+`NEVER` (structs CSS text can't build on its own, though `boxShadow` and `linear-gradient()` are
+parsed in `assign_struct` via `src/css-values.ts` before this check). Native paints one fill per style,
+from `background_color` before `background`, and a `:hover` style's fill replaces the base one whole.
+So colour and image cascade as `backgroundColor` and an internal `backgroundImage` (a gradient, or
+`'none'` so that it outlives `merge` and takes away an earlier rule's gradient), and
+`resolve_background` makes them one fill only once every rule has merged: at the end of
+`build_style`, pseudo styles first against the unresolved base, and in `root_style`, since
+`create_root` ships a `rootStyle` without `build_style`. `parse_css_text` itself never resolves,
+because compiled rules and the per-rule cache hold its output. `flex-basis: auto` is GPUI's default
+with no value to send, so it parses as `flexBasis: undefined`, which `merge` copies over an earlier
+basis and `JSON.stringify` leaves out. A variable declared `initial` is CSS's guaranteed-invalid
+value: `resolve_var` reads it as unset, but `flush_var_warnings` finds it declared, which is how the
+Tailwind bridge's `dark:` markers stay quiet outside their class. A value
+that fails is dropped with a one-time warning per property. `supports_declaration` runs the same
+checks quietly, plus native's keyword lists (`KEYWORDS`), which is how `gpuix-svelte/tailwind`
+decides what to report as dropped without a table of its own. A trailing `!important` is stripped
 first. A few spellings are rewritten before the check: `Nrem` → `N × 16` (GPUI's rem size, which
 gpuix never changes), `overflow*: auto` → `scroll` (native matches only `scroll`/`hidden`),
 `max-content`/`min-content`/`fit-content(...)` → `auto` on dimension keys, `aspect-ratio: 16 / 9`
@@ -1100,6 +1118,29 @@ gpuix never changes), `overflow*: auto` → `scroll` (native matches only `scrol
 unquoted (GPUI matches one name exactly), and `'true'`/`'false'` → booleans on `BOOLEAN`
 keys. `em` stays dropped because it means the inherited font size, which the renderer cannot see,
 and `vh`/`vw` because a class rule is parsed at compile time and nothing re-resolves on resize.
+
+**`css-values.ts`** does no colour arithmetic: native parses colours with csscolorparser 0.8.3, which
+reads every CSS Color 4 function but `color()` (it paints nothing; seen in a headless render), and
+relative colour syntax, for colour keys, shadows and gradient stops alike, so colours ship as
+written. Shadows ship in reverse, since native paints the last on top and CSS the first. Two
+gradient quirks are native's, in GPUI's shaders, and no value sent from here undoes them: both
+renderers stretch the angle to the box's shape (so a corner can't be exact without the layout), and
+the DirectX shader has `linear_to_srgb` and `srgb_to_linear` swapped, so on Windows an `in oklab`
+gradient comes out darker between its stops (black to white is 3 of 255 halfway; measured on a
+Windows machine, matching the model of that shader within the dither). `test:tailwind`'s gradient
+check compares channels rather than levels for that reason. Native has no `color-mix()`, and the one Tailwind writes,
+a colour mixed with `transparent`, is that colour with its alpha scaled in any space, so it becomes
+`oklab(from X l a b / calc(alpha * p))` (native's relative `calc()` takes one operator, and no
+percentages); any other mix is dropped with a warning. Math goes through `@csstools/css-calc`, so it
+follows the spec (`calc(2px + 0)` stays unsolved, `calc(10px / 0)` is infinite); `rem` becomes px
+only inside a math function, and an infinite length
+becomes 9999px, since GPUI clamps a radius to its box. A bare `0` reaches a sum from lightningcss,
+which prints a `<length>` `@property`'s `initial-value: 0px` as `0`, so the Tailwind bridge puts the
+unit back there. `@csstools/css-tokenizer` and `css-parser-algorithms` (css-calc's peers) are also the
+tokenizer for `box-shadow` and `linear-gradient()`. A colour there is a colour function (so a
+`calc()` left unsolved is no colour), a hash or an ident; names go unchecked, since native drops a
+shadow whose colour it can't read on its own, keeping the rest of the list. `gradient-parser` was
+tried and rejected: it throws on `in oklab` and on `oklch()` stops.
 
 **`events.ts`** maps Svelte's lowercased event names (`onmouseenter` → `mouseenter`) onto GPUI's
 camelCase ones through `@gpuix/native/host`'s `EVENT_PROPS`; unknown events are dropped silently.

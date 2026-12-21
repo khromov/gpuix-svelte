@@ -119,8 +119,10 @@ for (const name of ['gpuix-svelte', 'gpuix-svelte-ui']) {
 
 // Node refuses to strip types under node_modules, so the installed package must run as plain JS.
 if (existsSync(join(consumer, 'node_modules/tsx'))) throw new Error('tsx was installed into the consumer');
-// JPEG XL support is opt-in, so an app that never asked for it must not carry the addon.
-if (existsSync(join(consumer, 'node_modules/@napi-rs/image'))) throw new Error('the optional peer @napi-rs/image was installed into the consumer');
+// JPEG XL and Tailwind are opt-in, so an app that never asked for them must not carry the addon or the compiler.
+for (const peer of ['@napi-rs/image', 'tailwindcss', '@tailwindcss/node', '@tailwindcss/oxide', 'lightningcss']) {
+	if (existsSync(join(consumer, 'node_modules', peer))) throw new Error(`the optional peer ${peer} was installed into the consumer`);
+}
 for (const name of ['gpuix-svelte', 'gpuix-svelte-ui']) {
 	const installed = join(consumer, 'node_modules', name);
 	const typescript = (readdirSync(installed, { recursive: true }) as string[]).filter(
@@ -138,6 +140,9 @@ function resolved(specifier: string, conditions: string[]): string {
 for (const [specifier, conditions, expected] of [
 	['gpuix-svelte', [], '/lib/dom.js'],
 	['gpuix-svelte', ['svelte-custom-renderer'], '/lib/index.js'],
+	['gpuix-svelte/tailwind', [], '/lib/tailwind-dom.js'],
+	['gpuix-svelte/tailwind', ['svelte-custom-renderer'], '/lib/tailwind.js'],
+	['gpuix-svelte/tailwind', ['svelte-custom-renderer', 'browser'], '/lib/tailwind-web.js'],
 	['gpuix-svelte/jxl', [], '/lib/jxl-web.js'],
 	['gpuix-svelte/jxl', ['svelte-custom-renderer'], '/lib/jxl.js'],
 	['gpuix-svelte/jxl', ['svelte-custom-renderer', 'browser'], '/lib/jxl-web.js'],
@@ -179,11 +184,13 @@ if (!open) {
 		join(dom, 'main.ts'),
 		[
 			"import { render, IS_GPUIX } from 'gpuix-svelte';",
+			"import { use_tailwind } from 'gpuix-svelte/tailwind';",
 			"import 'gpuix-svelte/components/Scroller.svelte';",
 			"import 'gpuix-svelte-ui';",
 			"import App from '../App.svelte';",
 			"import Ui from '../Ui.svelte';",
 			"if (IS_GPUIX) throw new Error('a DOM build got the GPUI entry');",
+			'use_tailwind({ rules: {}, root: [], root_style: "", dropped: [], approximated: {} });',
 			'render(App);',
 			'render(Ui);',
 			''
