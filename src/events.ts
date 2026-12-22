@@ -1,12 +1,59 @@
 /**
- * Deriving the map by lowercasing GPUI's own list keeps it in sync with the names
- * Svelte emits, which the compiler has already lowercased.
+ * Maps Svelte's lowercased event names (`mouseenter`) onto GPUI's camelCase ones (`mouseEnter`),
+ * statically checked against every `on*` handler prop declared by `@gpuix-svelte/native/host`.
  */
 
-import { EVENT_PROPS } from '@gpuix/native/host';
+import type {
+	AnchoredProps,
+	CodeProps,
+	DiffProps,
+	HostProps,
+	ImgProps,
+	InputProps,
+	MarkdownProps,
+	SvgProps,
+	TextareaProps,
+	VirtualListProps
+} from '@gpuix-svelte/native/host';
+import { set_of } from './style.ts';
 
-/** Every element event native reports, as `@gpuix/native/host` lists them for every adapter. */
-export const GPUI_EVENTS: readonly string[] = EVENT_PROPS.map(([, event]) => event);
+type EventPropsOf<T> = T extends unknown ? Extract<keyof T, `on${string}`> : never;
+type BuiltInEventName = EventPropsOf<
+	HostProps | InputProps | TextareaProps | ImgProps | SvgProps | AnchoredProps | CodeProps | DiffProps | MarkdownProps | VirtualListProps
+> extends `on${infer Rest}`
+	? Uncapitalize<Rest>
+	: never;
+
+/** Every built-in element event native reports, verified exhaustive against `@gpuix-svelte/native/host`. */
+export const GPUI_EVENTS: readonly string[] = [
+	...set_of<BuiltInEventName>()([
+		'toggleFile',
+		'showMore',
+		'lineClick',
+		'linkClick',
+		'visibleRange',
+		'highlight',
+		'motionComplete',
+		'change',
+		'submit',
+		'click',
+		'auxClick',
+		'mouseDown',
+		'mouseUp',
+		'mouseEnter',
+		'mouseLeave',
+		'mouseMove',
+		'mouseDownOutside',
+		'keyDown',
+		'keyUp',
+		'focus',
+		'blur',
+		'scroll',
+		'layout',
+		'scrollChange',
+		'fileDrop'
+	])
+];
 
 /** Not element events: they arrive on the id handed to `setWindowKeyEvents` (see `on_window_key`). */
 export const WINDOW_KEY_EVENTS: Partial<Record<string, 'windowKeyDown' | 'windowKeyUp'>> = {

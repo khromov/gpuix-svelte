@@ -152,13 +152,17 @@ is the DOM element.
   element that calls `e.stopPropagation()`. A held key's repeats are ignored.
 - `window_size` is `innerWidth` × `innerHeight`, reactive through the resize event (no polling).
   `window_insets` reads as zero, since the page already sits inside the browser's insets.
+  `window_state` reports `decorations: 'server'`, zero tiling and `maximized: false`, with
+  `fullscreen` and `active` reactive through `fullscreenchange`, `focus`, `blur` and
+  `visibilitychange`.
 - `media_query('(max-width: 700px)')` is `matchMedia`, so every query a browser knows works here,
   including the ones GPUI refuses. `@media` blocks in a `<style>` are plain CSS in the DOM; on GPUI
   the width, height and orientation ones apply too ([Styling](styling.md#media-queries)), so a
   shared component can use both.
 - `set_window_title(t)` sets `document.title`; `activate_window()` calls `window.focus()`;
-  `toggle_fullscreen()` uses the Fullscreen API; `minimize_window()` and `zoom_window()` do
-  nothing.
+  `close_window()` calls `window.close()` (browsers ignore this for tabs not opened by script);
+  `toggle_fullscreen()` uses the Fullscreen API; `minimize_window()`, `zoom_window()`,
+  `start_window_move()` and `start_window_resize()` do nothing.
 - `focus_element(node)`, `focused_element()`, `blur()`, `focus_next()`, `focus_previous()`,
   `focus_next_within(node)` and `focus_previous_within(node)` use the document's focus and walk
   the usual tab stops (links, buttons, fields, `tabindex`).

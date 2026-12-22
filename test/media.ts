@@ -5,7 +5,7 @@
  */
 
 import { fileURLToPath } from 'node:url';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { media_query, set_css_vars, type Mutation } from 'gpuix-svelte';
 import { compile_svelte } from '../src/compile.ts';
 import { media_constant, media_matches, parse_media_query } from '../src/media.ts';

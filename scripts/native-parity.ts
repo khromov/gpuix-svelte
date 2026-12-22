@@ -10,7 +10,7 @@ interface Source {
 }
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const native = new URL('.', import.meta.resolve('@gpuix/native'));
+const native = new URL('.', import.meta.resolve('@gpuix-svelte/native'));
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, native)), 'utf8');
 
 function classes(dts: string) {
@@ -44,7 +44,7 @@ const elsewhere = [...sources('test'), ...sources('examples')];
 // The one module that only ever holds a TestGpuixRenderer; every other caller gets whichever `get_native()` has.
 const HARNESS = join('src', 'test.ts');
 
-console.log(`@gpuix/native ${JSON.parse(read('package.json')).version}: GpuixRenderer ${window_class.size} methods, TestGpuixRenderer ${test_class.size}, wasm GpuixRenderer ${wasm.size}\n`);
+console.log(`@gpuix-svelte/native ${JSON.parse(read('package.json')).version}: GpuixRenderer ${window_class.size} methods, TestGpuixRenderer ${test_class.size}, wasm GpuixRenderer ${wasm.size}\n`);
 
 if (process.argv.includes('--all')) {
 	const flag = (set: Set<string>, m: string) => (set.has(m) ? '+' : '-');

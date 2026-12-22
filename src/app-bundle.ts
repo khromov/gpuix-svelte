@@ -177,12 +177,12 @@ export function resolve_app_info(declared: EntryApp, entry: string): AppInfo {
 	};
 }
 
-/** The host's `.node` prebuild, which one of `@gpuix/native`'s optional dependencies carries. */
+/** The host's `.node` prebuild, which one of `@gpuix-svelte/native`'s optional dependencies carries. */
 export function native_addon(): string {
-	const from_native = createRequire(createRequire(import.meta.url).resolve('@gpuix/native'));
+	const from_native = createRequire(createRequire(import.meta.url).resolve('@gpuix-svelte/native'));
 	const prebuilds = Object.keys(from_native('./package.json').optionalDependencies ?? {});
-	const prebuild = prebuilds.find((name) => name.startsWith(`@gpuix/native-${process.platform}-${process.arch}`));
-	if (!prebuild) throw new Error(`@gpuix/native has no prebuild for ${process.platform}-${process.arch}`);
+	const prebuild = prebuilds.find((name) => name.startsWith(`@gpuix-svelte/native-${process.platform}-${process.arch}`));
+	if (!prebuild) throw new Error(`@gpuix-svelte/native has no prebuild for ${process.platform}-${process.arch}`);
 	return from_native.resolve(prebuild);
 }
 

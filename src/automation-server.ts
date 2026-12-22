@@ -4,7 +4,7 @@
  * `GPUIX_AUTOMATION=1`, so neither the app path nor the web bundle carries it.
  */
 
-import type { GpuixRenderer } from '@gpuix/native';
+import type { GpuixRenderer } from '@gpuix-svelte/native';
 import {
 	InProcessBackend,
 	createSseDecoder,
@@ -15,7 +15,7 @@ import {
 	type MethodName,
 	type ParamsOf,
 	type ResultOf
-} from '@gpuix/native/automation';
+} from '@gpuix-svelte/native/automation';
 import { commit, unwrap_text_json } from './renderer.ts';
 
 const INPUTS = new Set<MethodName>([
@@ -98,9 +98,9 @@ export function frame_synced(
 		call<M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
 			const run = async () => {
 				const result = await inner.call(method, params);
-				if (INPUTS.has(method)) {
-					// The napi callback carrying the event lands on a later loop turn, before or after
-					// the next tick depending on phase, so it has committed by the end of the second.
+				if (INPUTS.has(method) || method === 'initialize') {
+					// The napi callback carrying the event (or the initial paint under software rendering)
+					// lands on a later loop turn, so it has laid out and painted by the end of the second.
 					await next_frame();
 					await next_frame();
 				}

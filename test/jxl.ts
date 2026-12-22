@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { flushSync } from 'svelte';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { Transformer } from '@napi-rs/image';
 import { bounds, check, find_test_id, finish, mount_headless, screenshot, settle, wait, wait_for } from 'gpuix-svelte/test';
 import { to_bgra } from '../src/pixels.ts';

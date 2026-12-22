@@ -5,7 +5,7 @@
  */
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { GpuixRenderer, TestGpuixRenderer } from '@gpuix/native';
+import { GpuixRenderer, TestGpuixRenderer } from '@gpuix-svelte/native';
 import renderer, { set_native, create_root, commit, queue_destroy, set_auto_commit, set_keyboard_focus_dim } from '../src/renderer.ts';
 import { focus_dim_on_render, handle_event, next_frame, render, start_frame_loop } from '../src/render.ts';
 import { render_hot } from '../src/hot.ts';
@@ -325,13 +325,19 @@ async function errors_during(body: (logged: string[]) => unknown): Promise<strin
 	}) as typeof process.exit;
 	const keep_alive = setInterval(() => {}, 1000);
 	let running = true;
-	const loop = start_frame_loop({ requiresTick: () => true, tick: () => running });
+	const order: string[] = [];
+	process.exit = ((code?: number) => {
+		exit_code = code;
+		order.push('exit');
+	}) as typeof process.exit;
+	const loop = start_frame_loop({ requiresTick: () => true, tick: () => running }, 8, () => order.push('on_close'));
 	running = false;
 	await new Promise((resolve) => setTimeout(resolve, 60));
 	loop.stop();
 	clearInterval(keep_alive);
 	process.exit = exit;
 	check('tick() going false exits with 0 past a pending interval', exit_code, 0);
+	check('and runs on_close teardown before exiting', order, ['on_close', 'exit']);
 }
 
 // --- a throwing handler must not escape the native callback ---------------
@@ -500,4 +506,4 @@ async function errors_during(body: (logged: string[]) => unknown): Promise<strin
 
 set_auto_commit(false);
 
-finish('lifecycle', 48);
+finish('lifecycle', 49);

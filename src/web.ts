@@ -32,6 +32,9 @@ export {
 	minimize_window,
 	zoom_window,
 	toggle_fullscreen,
+	close_window,
+	start_window_move,
+	start_window_resize,
 	prompt_for_paths,
 	read_native,
 	blur,
@@ -50,7 +53,7 @@ export {
 	clear_selection
 } from './window.ts';
 /** Whether native 0.11's terminal mode draws the app inside the terminal, where there is no title bar; false until `render()` opened the window. */
-export { isTerminal as is_terminal } from '@gpuix/native';
+export { isTerminal as is_terminal } from '@gpuix-svelte/native';
 export { TextSearch, find_ranges, type TextSearchOptions, type SearchMatches } from './search.ts';
 export { rtl_words, rtl_line, rtl_lines } from './rtl.ts';
 export { rtl_display } from './rtl-display.ts';
@@ -73,9 +76,11 @@ export type {
 	DismissLayer,
 	DismissScope,
 	PixelFormat,
-	AnyComponent
+	AnyComponent,
+	WindowDecorations,
+	WindowState
 } from './types.ts';
-export type { GpuixTheme, HighlightSpec, MotionProps } from '@gpuix/native/host';
+export type { GpuixTheme, HighlightSpec, MotionProps } from '@gpuix-svelte/native/host';
 export {
 	set_debug_overlay,
 	cycle_debug_overlay,
@@ -83,7 +88,14 @@ export {
 	debug_overlay_stats,
 	reset_debug_overlay_stats
 } from './window.ts';
-export type { DebugFrameOverlayMode, DebugFrameOverlayStats } from '@gpuix/native/host';
-export { window_size, window_insets, media_query } from './window.ts';
-export type { WindowSize, WindowInsets, EdgeInsets } from '@gpuix/native/host';
+export type { DebugFrameOverlayMode, DebugFrameOverlayStats } from '@gpuix-svelte/native/host';
+export { window_size, window_insets, window_state, media_query } from './window.ts';
+export type {
+	WindowSize,
+	WindowInsets,
+	EdgeInsets,
+	WindowControlsState,
+	WindowTiling,
+	WindowResizeEdge
+} from '@gpuix-svelte/native/host';
 export type { MediaQueryState } from './types.ts';

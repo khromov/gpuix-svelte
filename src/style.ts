@@ -4,7 +4,7 @@
  * know, handed a string it can't parse, throws out of `applyBatch`.
  */
 
-import type { StyleDesc } from '@gpuix/native/host';
+import type { StyleDesc } from '@gpuix-svelte/native/host';
 import type { GpuiStyle, ShadowAttrs, ShadowNode, StyleRule, StyleValue } from './types.ts';
 
 /** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */

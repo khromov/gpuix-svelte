@@ -383,7 +383,7 @@ check(
 	['D', 'B', null, null]
 );
 
-// An aot or trim build resolves @gpuix/native to this file and searches the executable for its bytes.
+// An aot or trim build resolves @gpuix-svelte/native to this file and searches the executable for its bytes.
 const addon = native_addon();
 check('the host prebuild is an installed .node for this platform', [existsSync(addon), basename(addon).startsWith(`gpuix-native.${process.platform}-${process.arch}`), addon.endsWith('.node')], [true, true, true]);
 

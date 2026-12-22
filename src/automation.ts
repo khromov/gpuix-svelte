@@ -1,17 +1,17 @@
 /**
- * Playwright-style driving through `@gpuix/native/automation`'s `App` and `Locator`:
+ * Playwright-style driving through `@gpuix-svelte/native/automation`'s `App` and `Locator`:
  * `launch()` runs an entry under `GPUIX_AUTOMATION=1` and speaks upstream's SSE
  * protocol over its stdio, `test_app()` drives whatever `mount_headless` mounted.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import type { TestGpuixRenderer } from '@gpuix/native';
-import { App, AutomationError, connectStdio, connectTest, type TestAutomationRenderer } from '@gpuix/native/automation';
+import type { TestGpuixRenderer } from '@gpuix-svelte/native';
+import { App, AutomationError, connectStdio, connectTest, type TestAutomationRenderer } from '@gpuix-svelte/native/automation';
 import { get_native, unwrap_text_json } from './renderer.ts';
 import { MAX_HEADLESS_HEIGHT, drain, focus, press, pump, settle, type, unfocus } from './test.ts';
 
-export { App, Locator, AutomationError, connectStdio, connectTest, PROTOCOL_VERSION } from '@gpuix/native/automation';
+export { App, Locator, AutomationError, connectStdio, connectTest, PROTOCOL_VERSION } from '@gpuix-svelte/native/automation';
 export type {
 	AutomationBackend,
 	AutomationErrorCode,
@@ -21,7 +21,7 @@ export type {
 	PointTarget,
 	TestAutomationRenderer,
 	TreeNode
-} from '@gpuix/native/automation';
+} from '@gpuix-svelte/native/automation';
 
 const BIN = fileURLToPath(new URL('../bin/gpuix-svelte.js', import.meta.url));
 const START_MS = 30_000;
@@ -141,6 +141,7 @@ export function headless_renderer(): TestAutomationRenderer {
 			settle();
 		},
 		scrollTo: (id, x, y) => settled(native().scrollTo(id, x, y)),
+		scrollIntoView: (id) => settled(native().scrollIntoView(id)),
 		getScrollOffset(id) {
 			const offset = native().getScrollOffset(id);
 			return offset ? [offset[0], offset[1]] : null;

@@ -1,0 +1,473 @@
+diff --git a/.changeset/window-chrome-controls.md b/.changeset/window-chrome-controls.md
+new file mode 100644
+index 000000000..4f3fc9398
+--- /dev/null
++++ b/.changeset/window-chrome-controls.md
+@@ -0,0 +1,9 @@
++---
++"@gpuix/native": minor
++"@gpuix/react": minor
++"@gpuix/solid": minor
++---
++
++Add the native window-chrome methods needed to draw client-side titlebars on compositors that require them: `closeWindow()`, `startWindowMove()`, `startWindowResize(edge)`, and `getWindowState()` (decorations, tiling, supported controls, maximized, fullscreen, active). `closeWindow()` goes through `remove_window`, so closing the last window still unmounts the UI root before exit.
++
++Refs #49, #117
+diff --git a/AGENTS.md b/AGENTS.md
+index c1d28deb5..0eada309d 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1330,6 +1330,7 @@ belong in README. This list is only the remaining engineering work.
+ - [x] `setWindowTitle`
+ - [x] Clipboard text (`writeToClipboard` / `readFromClipboard`)
+ - [x] Native window controls (`minimizeWindow`, `zoomWindow`, `toggleFullscreen`, `resizeWindow`, `isFullscreen`)
++- [x] Client-side window chrome (`closeWindow`, `startWindowMove`, `startWindowResize`, `getWindowState`)
+ - [x] Window chrome (`titlebarTransparent`, `windowBackground`, traffic-light position)
+ - [x] macOS menu bar (`crate::app_menu`, `appName`)
+ - [x] Background launch (`focus`, `show`, `activateWindow`)
+diff --git a/README.md b/README.md
+index 8584ee612..29152f025 100644
+--- a/README.md
++++ b/README.md
+@@ -1037,6 +1037,38 @@ the platform's native zoom or maximize operation. They are not available in the
+ browser renderer. In terminal mode, `resizeWindow()` does nothing, because the
+ terminal decides the size.
+ 
++`closeWindow()` closes the window through the same path as the OS close button:
++the last window closes the app and `render()` unmounts its root before exiting.
++
++Client-side window chrome uses the remaining methods:
++
++```tsx
++const renderer = useGpuixRequired()
++
++// A client-side titlebar starts an OS-driven move on the first pointer move
++// while the grab is held, not on mouse-down, so a double-click still clicks.
++renderer.startWindowMove?.()
++renderer.startWindowResize?.("topLeft")
++renderer.closeWindow?.()
++
++const state = renderer.getWindowState?.()
++// state.decorations: "server" | "client"
++// state.tiling: { top, right, bottom, left }
++// state.controls: { minimize, maximize, fullscreen, windowMenu }
++// state.maximized, state.fullscreen, state.active
++```
++
++`startWindowMove()` and `startWindowResize(edge)` forward to GPUI's platform
++window for the current pointer press; `edge` is one of `"top"`, `"topRight"`,
++`"right"`, `"bottomRight"`, `"bottom"`, `"bottomLeft"`, `"left"`, `"topLeft"`.
++`getWindowState()` reports `decorations: "client"` when the compositor requires
++the app to draw its own titlebar (for example GNOME/mutter on Wayland does not
++advertise `xdg-decoration`) and `"server"` when the OS draws the frame. Draw
++client-side controls only in the `"client"` case so platforms with native
++decorations do not get a duplicate titlebar. The window state can change when a
++compositor replies to a decoration request or the window is maximized, so poll
++it when you need live updates.
++
+ ### Notifications
+ 
+ `notify()` posts an OS notification through GPUI: `UNUserNotificationCenter`
+@@ -4534,6 +4566,7 @@ The test renderer uses `VisualTestAppContext` with a `TestDispatcher` for determ
+ - [x] Window title (`setWindowTitle`)
+ - [x] Clipboard text (`writeToClipboard` / `readFromClipboard`)
+ - [x] Native window controls (`minimizeWindow`, `zoomWindow`, `toggleFullscreen`, `resizeWindow`, `isFullscreen`)
++- [x] Client-side window chrome (`closeWindow`, `startWindowMove`, `startWindowResize`, `getWindowState`)
+ - [x] Window chrome (`titlebarTransparent`, `windowBackground`, traffic-light position)
+ - [x] macOS menu bar with the standard shortcuts (`appName`)
+ - [ ] App-declared menus and menu callbacks
+diff --git a/packages/native/index.d.ts b/packages/native/index.d.ts
+index 5266d566f..65ea33cca 100644
+--- a/packages/native/index.d.ts
++++ b/packages/native/index.d.ts
+@@ -114,6 +114,28 @@ export declare class GpuixRenderer {
+   resizeWindow(width: number, height: number): void
+   /** Whether the window is in native fullscreen. */
+   isFullscreen(): boolean
++  /**
++   * Close the native window. This follows the same path as the OS close
++   * button: the last window closes the app and the JS frame loop unmounts
++   * the UI root before exiting.
++   */
++  closeWindow(): void
++  /**
++   * Start an OS-driven move of the window from the current pointer press.
++   * Call it from a titlebar drag handler while the pointer is down.
++   */
++  startWindowMove(): void
++  /**
++   * Start an OS-driven resize of the window from the current pointer press.
++   * `edge` is `"top" | "right" | "bottom" | "left" | "topLeft" |
++   * "topRight" | "bottomRight" | "bottomLeft"`.
++   */
++  startWindowResize(edge: string): void
++  /**
++   * Current window decorations and controls. `decorations` is `"server"`
++   * when the OS draws the titlebar and `"client"` when the app must.
++   */
++  getWindowState(): WindowState
+   setWindowTitle(title: string): void
+   /**
+    * Post an OS notification. A tag that matches an earlier one replaces it
+@@ -849,6 +871,14 @@ export interface WindowInsets {
+   effective: EdgeInsets
+ }
+ 
++/** Window controls the platform supports. */
++export interface WindowControlsState {
++  minimize: boolean
++  maximize: boolean
++  fullscreen: boolean
++  windowMenu: boolean
++}
++
+ export interface WindowOptions {
+   title?: string
+   /**
+@@ -908,3 +938,28 @@ export interface WindowSize {
+   width: number
+   height: number
+ }
++
++/**
++ * Snapshot of the window chrome state used to decide whether the app draws
++ * its own titlebar and controls.
++ */
++export interface WindowState {
++  /** `"server"` when the OS draws the frame, `"client"` when the app must. */
++  decorations: string
++  tiling: WindowTiling
++  controls: WindowControlsState
++  maximized: boolean
++  fullscreen: boolean
++  active: boolean
++}
++
++/**
++ * Which window edges are currently tiled. Client-side resize handles disappear
++ * on edges the compositor already owns.
++ */
++export interface WindowTiling {
++  top: boolean
++  right: boolean
++  bottom: boolean
++  left: boolean
++}
+diff --git a/packages/native/js/host.ts b/packages/native/js/host.ts
+index 29cb00549..59c6b5670 100644
+--- a/packages/native/js/host.ts
++++ b/packages/native/js/host.ts
+@@ -6,7 +6,10 @@ import type {
+   GpuixRenderer,
+   HighlightMatch,
+   PathPromptOptions,
++  WindowControlsState,
+   WindowInsets as NativeWindowInsets,
++  WindowState,
++  WindowTiling,
+ } from "../index.js"
+ 
+ export type {
+@@ -16,6 +19,9 @@ export type {
+   HighlightMatch,
+   NativeWindowInsets,
+   PathPromptOptions,
++  WindowControlsState,
++  WindowState,
++  WindowTiling,
+ }
+ 
+ export * from "./host-runtime.js"
+@@ -674,6 +680,16 @@ export interface AnchoredProps extends HostProps {
+   fill?: "window"
+ }
+ 
++export type WindowResizeEdge =
++  | "top"
++  | "topRight"
++  | "right"
++  | "bottomRight"
++  | "bottom"
++  | "bottomLeft"
++  | "left"
++  | "topLeft"
++
+ export type MutationHost = Pick<GpuixRenderer, "applyBatch">
+ export type WindowSizeHost = Pick<GpuixRenderer, "getWindowSize">
+ export type WindowInsetsHost = Pick<GpuixRenderer, "getWindowInsets">
+@@ -721,6 +737,10 @@ export type NativeRenderer = MutationHost &
+       | "toggleFullscreen"
+       | "resizeWindow"
+       | "isFullscreen"
++      | "closeWindow"
++      | "startWindowMove"
++      | "startWindowResize"
++      | "getWindowState"
+       | "setDebugFrameOverlay"
+       | "getDebugFrameOverlay"
+       | "cycleDebugFrameOverlay"
+diff --git a/packages/native/src/renderer.rs b/packages/native/src/renderer.rs
+index 46f9eadaf..6bbab13f6 100644
+--- a/packages/native/src/renderer.rs
++++ b/packages/native/src/renderer.rs
+@@ -473,6 +473,12 @@ enum UiCommand {
+     IsFullscreen {
+         response: SyncSender<bool>,
+     },
++    CloseWindow,
++    StartWindowMove,
++    StartWindowResize(gpui::ResizeEdge),
++    GetWindowState {
++        response: SyncSender<WindowState>,
++    },
+     SetWindowTitle(String),
+     UpdateApp(Box<dyn FnOnce(&mut gpui::App) + Send>),
+     PromptForPaths {
+@@ -610,6 +616,20 @@ async fn run_ui_commands(
+                     response.send(window.is_fullscreen()).ok();
+                 })
+             }
++            UiCommand::CloseWindow => {
++                window.update(cx, |_view, window, _cx| window.remove_window())
++            }
++            UiCommand::StartWindowMove => {
++                window.update(cx, |_view, window, _cx| window.start_window_move())
++            }
++            UiCommand::StartWindowResize(edge) => {
++                window.update(cx, |_view, window, _cx| window.start_window_resize(edge))
++            }
++            UiCommand::GetWindowState { response } => {
++                window.update(cx, move |_view, window, _cx| {
++                    response.send(window_state_from_gpui(window)).ok();
++                })
++            }
+             UiCommand::SetWindowTitle(title) => window.update(cx, move |view, window, cx| {
+                 view.window_title = title;
+                 cx.notify();
+@@ -2023,6 +2043,97 @@ impl GpuixRenderer {
+         ))
+     }
+ 
++    /// Close the native window. This follows the same path as the OS close
++    /// button: the last window closes the app and the JS frame loop unmounts
++    /// the UI root before exiting.
++    #[napi]
++    pub fn close_window(&self) -> Result<()> {
++        #[cfg(target_os = "macos")]
++        return update_window(|_view, window, _cx| window.remove_window());
++
++        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
++        return self.send_ui_command(UiCommand::CloseWindow);
++
++        #[cfg(not(any(
++            target_os = "macos",
++            target_os = "windows",
++            target_os = "linux",
++            target_os = "freebsd"
++        )))]
++        Err(Error::from_reason(
++            "The production GPUIX renderer does not support this operating system",
++        ))
++    }
++
++    /// Start an OS-driven move of the window from the current pointer press.
++    /// Call it from a titlebar drag handler while the pointer is down.
++    #[napi]
++    pub fn start_window_move(&self) -> Result<()> {
++        #[cfg(target_os = "macos")]
++        return update_window(|_view, window, _cx| window.start_window_move());
++
++        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
++        return self.send_ui_command(UiCommand::StartWindowMove);
++
++        #[cfg(not(any(
++            target_os = "macos",
++            target_os = "windows",
++            target_os = "linux",
++            target_os = "freebsd"
++        )))]
++        Err(Error::from_reason(
++            "The production GPUIX renderer does not support this operating system",
++        ))
++    }
++
++    /// Start an OS-driven resize of the window from the current pointer press.
++    /// `edge` is `"top" | "right" | "bottom" | "left" | "topLeft" |
++    /// "topRight" | "bottomRight" | "bottomLeft"`.
++    #[napi]
++    pub fn start_window_resize(&self, edge: String) -> Result<()> {
++        let edge = parse_resize_edge(&edge)?;
++        #[cfg(target_os = "macos")]
++        return update_window(|_view, window, _cx| window.start_window_resize(edge));
++
++        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
++        return self.send_ui_command(UiCommand::StartWindowResize(edge));
++
++        #[cfg(not(any(
++            target_os = "macos",
++            target_os = "windows",
++            target_os = "linux",
++            target_os = "freebsd"
++        )))]
++        Err(Error::from_reason(
++            "The production GPUIX renderer does not support this operating system",
++        ))
++    }
++
++    /// Current window decorations and controls. `decorations` is `"server"`
++    /// when the OS draws the titlebar and `"client"` when the app must.
++    #[napi]
++    pub fn get_window_state(&self) -> Result<WindowState> {
++        #[cfg(target_os = "macos")]
++        return update_window(|_view, window, _cx| window_state_from_gpui(window));
++
++        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
++        {
++            let (response, receiver) = sync_channel(1);
++            self.send_ui_command(UiCommand::GetWindowState { response })?;
++            return recv_ui_response(receiver, "the window state query");
++        }
++
++        #[cfg(not(any(
++            target_os = "macos",
++            target_os = "windows",
++            target_os = "linux",
++            target_os = "freebsd"
++        )))]
++        Err(Error::from_reason(
++            "The production GPUIX renderer does not support this operating system",
++        ))
++    }
++
+     #[napi]
+     pub fn set_window_title(&self, title: String) -> Result<()> {
+         #[cfg(target_os = "macos")]
+@@ -7579,6 +7690,92 @@ pub struct WindowInsets {
+     pub effective: EdgeInsets,
+ }
+ 
++/// Which window edges are currently tiled. Client-side resize handles disappear
++/// on edges the compositor already owns.
++#[derive(Debug, Clone, Default)]
++#[cfg_attr(not(all(target_arch = "wasm32", target_os = "unknown")), napi(object))]
++pub struct WindowTiling {
++    pub top: bool,
++    pub right: bool,
++    pub bottom: bool,
++    pub left: bool,
++}
++
++/// Window controls the platform supports.
++#[derive(Debug, Clone, Default)]
++#[cfg_attr(not(all(target_arch = "wasm32", target_os = "unknown")), napi(object))]
++pub struct WindowControlsState {
++    pub minimize: bool,
++    pub maximize: bool,
++    pub fullscreen: bool,
++    pub window_menu: bool,
++}
++
++/// Snapshot of the window chrome state used to decide whether the app draws
++/// its own titlebar and controls.
++#[derive(Debug, Clone, Default)]
++#[cfg_attr(not(all(target_arch = "wasm32", target_os = "unknown")), napi(object))]
++pub struct WindowState {
++    /// `"server"` when the OS draws the frame, `"client"` when the app must.
++    pub decorations: String,
++    pub tiling: WindowTiling,
++    pub controls: WindowControlsState,
++    pub maximized: bool,
++    pub fullscreen: bool,
++    pub active: bool,
++}
++
++#[cfg(any(
++    target_os = "macos",
++    target_os = "windows",
++    target_os = "linux",
++    target_os = "freebsd"
++))]
++fn window_state_from_gpui(window: &gpui::Window) -> WindowState {
++    let (decorations, tiling) = match window.window_decorations() {
++        gpui::Decorations::Server => ("server".to_string(), WindowTiling::default()),
++        gpui::Decorations::Client { tiling } => (
++            "client".to_string(),
++            WindowTiling {
++                top: tiling.top,
++                right: tiling.right,
++                bottom: tiling.bottom,
++                left: tiling.left,
++            },
++        ),
++    };
++    let controls = window.window_controls();
++    WindowState {
++        decorations,
++        tiling,
++        controls: WindowControlsState {
++            minimize: controls.minimize,
++            maximize: controls.maximize,
++            fullscreen: controls.fullscreen,
++            window_menu: controls.window_menu,
++        },
++        maximized: window.is_maximized(),
++        fullscreen: window.is_fullscreen(),
++        active: window.is_window_active(),
++    }
++}
++
++fn parse_resize_edge(edge: &str) -> Result<gpui::ResizeEdge> {
++    match edge {
++        "top" => Ok(gpui::ResizeEdge::Top),
++        "topRight" => Ok(gpui::ResizeEdge::TopRight),
++        "right" => Ok(gpui::ResizeEdge::Right),
++        "bottomRight" => Ok(gpui::ResizeEdge::BottomRight),
++        "bottom" => Ok(gpui::ResizeEdge::Bottom),
++        "bottomLeft" => Ok(gpui::ResizeEdge::BottomLeft),
++        "left" => Ok(gpui::ResizeEdge::Left),
++        "topLeft" => Ok(gpui::ResizeEdge::TopLeft),
++        _ => Err(Error::from_reason(format!(
++            "Unknown window resize edge: {edge}"
++        ))),
++    }
++}
++
+ impl WindowInsets {
+     fn from_gpui(insets: gpui::WindowInsets) -> Self {
+         let effective = insets.effective();
+diff --git a/packages/react/src/__tests__/render.test.tsx b/packages/react/src/__tests__/render.test.tsx
+index 33e7b1356..0a43c678d 100644
+--- a/packages/react/src/__tests__/render.test.tsx
++++ b/packages/react/src/__tests__/render.test.tsx
+@@ -147,6 +147,10 @@ describe("TestGpuixRenderer availability", () => {
+         toggleFullscreen(): void
+         resizeWindow(width: number, height: number): void
+         isFullscreen(): boolean
++        closeWindow(): void
++        startWindowMove(): void
++        startWindowResize(edge: string): void
++        getWindowState(): { decorations: string }
+       }
+     }
+     const renderer = new native.GpuixRenderer()
+@@ -157,6 +161,10 @@ describe("TestGpuixRenderer availability", () => {
+       () => renderer.toggleFullscreen(),
+       () => renderer.resizeWindow(640, 480),
+       () => renderer.isFullscreen(),
++      () => renderer.closeWindow(),
++      () => renderer.startWindowMove(),
++      () => renderer.startWindowResize("topLeft"),
++      () => renderer.getWindowState(),
+     ]) {
+       expect(control).toThrow(/GPUI (window|application) is not initialized/)
+     }
+@@ -165,6 +173,9 @@ describe("TestGpuixRenderer availability", () => {
+         "resizeWindow needs a positive, finite width and height"
+       )
+     }
++    expect(() => renderer.startWindowResize("center")).toThrow(
++      "Unknown window resize edge: center"
++    )
+   })
+ })
+ 

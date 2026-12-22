@@ -1,0 +1,20 @@
+{
+	"repo": "https://github.com/remorses/gpuix.git",
+	"commit": "162e372e02dd6f3c4cd1a261de7762f72107c704",
+	"packageName": "@gpuix-svelte/native",
+	"binaryName": "gpuix-native",
+	"version": "0.11.1",
+	"repository": "https://github.com/khromov/gpuix-svelte",
+	"wasmNightlyToolchain": "nightly-2026-12-21",
+	"wasmBindgenVersion": "0.2.127",
+	"targets": [
+		"aarch64-apple-darwin",
+		"x86_64-unknown-linux-gnu",
+		"x86_64-pc-windows-msvc",
+		"aarch64-pc-windows-msvc"
+	],
+	"patches": [
+		"gpuix-pr-157.patch",
+		"wasm32-cfg.patch"
+	]
+}

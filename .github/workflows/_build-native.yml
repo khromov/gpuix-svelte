@@ -1,0 +1,287 @@
+name: _build-native
+
+# Reusable workflow: cross-compiles `@gpuix-svelte/native` (4 desktop targets + browser wasm) from
+# `patches/upstream.json` + `patches/`, packs all 5 npm tarballs, and verifies them on all 4 desktop
+# platforms under Node and Bun. Kept strictly read-only (`contents: read`) so OIDC `id-token: write`
+# only ever lives in `native.yml`'s dedicated `publish` job.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "10.13"
+
+jobs:
+  build:
+    name: build - ${{ matrix.settings.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - host: macos-15
+            target: aarch64-apple-darwin
+            nodeFile: gpuix-native.darwin-arm64.node
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            nodeFile: gpuix-native.linux-x64-gnu.node
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+            nodeFile: gpuix-native.win32-x64-msvc.node
+          - host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            nodeFile: gpuix-native.win32-arm64-msvc.node
+    runs-on: ${{ matrix.settings.host }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: ${{ runner.os == 'Windows' }}
+
+      - name: Prepare patched upstream checkout
+        run: bun scripts/native.ts prepare
+
+      # Read the pinned Rust channel from upstream `rust-toolchain.toml`.
+      - name: Read upstream Rust toolchain
+        id: rust
+        shell: bash
+        run: |
+          CHANNEL=$(bun -e "const fs=require('node:fs'); const m=fs.readFileSync('.native-build/gpuix/rust-toolchain.toml','utf8').match(/channel\s*=\s*\"([^\"]+)\"/); if(!m) throw new Error('missing channel'); console.log(m[1]);")
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: ${{ steps.rust.outputs.channel }}
+          target: ${{ matrix.settings.target }}
+          cache: false
+          rustflags: ""
+
+      - name: Install Metal toolchain
+        if: contains(matrix.settings.target, 'apple-darwin')
+        run: xcrun --find metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Configure Windows ARM64 Clang
+        if: matrix.settings.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          $llvm = Join-Path $vs 'VC\Tools\Llvm\ARM64\bin'
+          if (!(Test-Path "$llvm\clang.exe")) { throw 'Visual Studio ARM64 Clang is missing' }
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$llvm\clang.exe" --version
+          cmake --version
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .native-build/gpuix/packages/native/target/
+          key: native-${{ matrix.settings.target }}-cargo-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
+          restore-keys: |
+            native-${{ matrix.settings.target }}-cargo-
+
+      - name: Install Linux build dependencies
+        if: contains(matrix.settings.target, 'linux')
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            gcc g++ clang \
+            libfontconfig-dev \
+            libwayland-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libssl-dev \
+            libzstd-dev \
+            libvulkan1 \
+            vulkan-validationlayers
+
+      - name: Build native binding
+        run: bun scripts/native.ts build --skip-prepare --target ${{ matrix.settings.target }}
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-${{ matrix.settings.target }}
+          path: .native-build/gpuix/packages/native/${{ matrix.settings.nodeFile }}
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Upload generated JS loaders and types
+        if: matrix.settings.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-generated
+          path: |
+            .native-build/gpuix/packages/native/index.js
+            .native-build/gpuix/packages/native/index.cjs
+            .native-build/gpuix/packages/native/index.d.ts
+          include-hidden-files: true
+          if-no-files-found: error
+
+  build-wasm:
+    name: build - wasm32-unknown-unknown
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Prepare patched upstream checkout
+        run: bun scripts/native.ts prepare
+
+      - name: Read pinned wasm Rust nightly
+        id: wasm
+        shell: bash
+        run: |
+          echo "toolchain=$(bun -e "console.log(require('./patches/upstream.json').wasmNightlyToolchain)")" >> "$GITHUB_OUTPUT"
+          echo "bindgen=$(bun -e "console.log(require('./patches/upstream.json').wasmBindgenVersion)")" >> "$GITHUB_OUTPUT"
+
+      - name: Install nightly Rust for wasm
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: ${{ steps.wasm.outputs.toolchain }}
+          target: wasm32-unknown-unknown
+          components: rust-src
+          cache: false
+          rustflags: ""
+
+      - name: Cache Cargo (wasm)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            .native-build/gpuix/packages/native/target/wasm32-unknown-unknown/
+          key: native-wasm-cargo-${{ steps.wasm.outputs.toolchain }}-${{ steps.wasm.outputs.bindgen }}-${{ hashFiles('.native-build/gpuix/packages/native/Cargo.lock', 'patches/**') }}
+          restore-keys: |
+            native-wasm-cargo-${{ steps.wasm.outputs.toolchain }}-${{ steps.wasm.outputs.bindgen }}-
+            native-wasm-cargo-
+
+      - name: Install wasm-bindgen CLI
+        shell: bash
+        run: |
+          VERSION="${{ steps.wasm.outputs.bindgen }}"
+          if command -v wasm-bindgen >/dev/null 2>&1 && wasm-bindgen --version | grep -qx "wasm-bindgen ${VERSION}"; then
+            echo "wasm-bindgen ${VERSION} already cached"
+          else
+            cargo install wasm-bindgen-cli --version "$VERSION" --locked
+          fi
+
+      - name: Build browser wasm
+        run: bun scripts/native.ts build-wasm --skip-prepare
+
+      - name: Upload wasm artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-wasm
+          path: .native-build/gpuix/packages/native/wasm/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  package:
+    name: package tarballs
+    needs: [build, build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Download all native binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bindings-*
+          path: .native-artifacts/bindings
+
+      - name: Download generated JS loaders
+        uses: actions/download-artifact@v4
+        with:
+          name: native-generated
+          path: .native-artifacts/generated
+
+      - name: Download wasm artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: native-wasm
+          path: .native-artifacts/wasm
+
+      - name: Assemble and pack npm tarballs
+        run: |
+          bun scripts/native.ts package \
+            --artifacts .native-artifacts/bindings \
+            --generated-dir .native-artifacts/generated \
+            --wasm-dir .native-artifacts/wasm \
+            --pack-dir .native-tarballs
+
+      - name: Upload packaged tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-tarballs
+          path: .native-tarballs/*.tgz
+          include-hidden-files: true
+          if-no-files-found: error
+
+  verify:
+    name: verify - ${{ matrix.settings.target }}
+    needs: [package]
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - host: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+            hasTestRenderer: true
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+            hasTestRenderer: false
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            hasTestRenderer: true
+          - host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            hasTestRenderer: true
+    runs-on: ${{ matrix.settings.host }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          architecture: ${{ matrix.settings.arch }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: ${{ runner.os == 'Windows' }}
+
+      - name: Install Linux runtime libs
+        if: contains(matrix.settings.target, 'linux')
+        run: sudo apt-get update && sudo apt-get install -y libxcb1 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+
+      - name: Download packaged tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: native-tarballs
+          path: .native-tarballs
+
+      - name: Verify installed tarballs on Node and Bun
+        run: |
+          if [ "${{ matrix.settings.hasTestRenderer }}" = "true" ]; then
+            bun scripts/native.ts verify-tarballs .native-tarballs --has-test-renderer
+          else
+            bun scripts/native.ts verify-tarballs .native-tarballs
+          fi
+        shell: bash

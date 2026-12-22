@@ -244,7 +244,7 @@ the desktop one, and at a page like the example's `index.html` (the build writes
 and the wasm; the page is yours). The component, the renderer and your styles stay the same. Only
 the plumbing differs:
 
-- **It's built with Bun.** `@gpuix/native` ships the wasm and exposes it through its `browser`
+- **It's built with Bun.** `@gpuix-svelte/native` ships the wasm and exposes it through its `browser`
   export condition, and its loader imports the binary with `with { type: 'file' }`, an import
   attribute that Bun's bundler reads.
 - **The page must be cross-origin isolated.** GPUI's wasm uses shared memory, so whatever serves

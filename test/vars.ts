@@ -7,7 +7,7 @@
  */
 
 import { fileURLToPath } from 'node:url';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { set_css_vars, type GpuiStyle, type Mutation } from 'gpuix-svelte';
 import { compile_svelte } from '../src/compile.ts';
 import { mount_headless, element_of, click_text, settle, check, finish } from 'gpuix-svelte/test';

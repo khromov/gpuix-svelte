@@ -1,5 +1,5 @@
 import { createSubscriber } from 'svelte/reactivity';
-import { createTextSearchController, findRanges, type HighlightSpec, type TextSearchSnapshot } from '@gpuix/native/host';
+import { createTextSearchController, findRanges, type HighlightSpec, type TextSearchSnapshot } from '@gpuix-svelte/native/host';
 import type { GpuixEvent } from './types.ts';
 
 /** Matches in text native has not mounted (a virtual list's offscreen rows): all of them, and how many come before what is mounted. */

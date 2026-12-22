@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { tarball_overrides } from './native.ts';
+
 const bun = process.argv.includes('--bun');
 const open = process.argv.includes('--open');
 
@@ -73,6 +75,9 @@ const manifest = join(consumer, 'package.json');
 const json = JSON.parse(readFileSync(manifest, 'utf8'));
 json.dependencies['gpuix-svelte'] = `file:${join(dir, tarball)}`;
 json.dependencies['gpuix-svelte-ui'] = `file:${join(dir, ui_tarball)}`;
+if (process.env.GPUIX_NATIVE_TARBALLS) {
+	json.overrides = { ...(json.overrides ?? {}), ...tarball_overrides(process.env.GPUIX_NATIVE_TARBALLS) };
+}
 writeFileSync(manifest, JSON.stringify(json, null, '\t') + '\n');
 
 // A component on the toolkit, typechecked by the starter's own config and mounted headlessly below.

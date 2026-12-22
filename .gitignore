@@ -1,6 +1,11 @@
 # dependencies
 node_modules
 
+# local build of @gpuix-svelte/native from patches/upstream.json (`scripts/native.ts`)
+.native-build
+.native-tarballs
+.native-artifacts
+
 # a Bun canary kept beside the repo for `--aot` / `--trim` builds, see CLAUDE.md
 .bun-canary
 

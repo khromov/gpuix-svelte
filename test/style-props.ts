@@ -8,7 +8,7 @@
 
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TestGpuixRenderer } from '@gpuix/native';
+import { TestGpuixRenderer } from '@gpuix-svelte/native';
 import { commit, is_dirty, renderer, type AnyComponent, type Mutation, type ShadowNode } from 'gpuix-svelte';
 import { flushSync } from 'svelte';
 import { compile_svelte } from '../src/compile.ts';

@@ -3,9 +3,17 @@
  * what consumers import from `gpuix-svelte` to type an `{@attach}` or an event.
  */
 
-import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } from '@gpuix/native';
-import type { DebugFrameOverlayMode } from '@gpuix/native/host';
+import type { EventPayload, GpuixRenderer, TestGpuixRenderer, WindowOptions } from '@gpuix-svelte/native';
+import type { DebugFrameOverlayMode, WindowState as NativeWindowState } from '@gpuix-svelte/native/host';
 import type { Component } from 'svelte';
+
+/** Whether the OS (`'server'`) or the app (`'client'`) draws the window frame and title bar. */
+export type WindowDecorations = 'server' | 'client';
+
+/** Snapshot of the window's decorations, tiling edges, supported controls and active/maximized/fullscreen state. */
+export interface WindowState extends Omit<NativeWindowState, 'decorations'> {
+	decorations: WindowDecorations;
+}
 
 /** Any component at all: a `Component<{ a: 1 }>` is not a `Component<{}>`, so a mixed set has no other common type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -171,6 +179,10 @@ export type WindowNative = Partial<
 		| 'minimizeWindow'
 		| 'zoomWindow'
 		| 'toggleFullscreen'
+		| 'closeWindow'
+		| 'startWindowMove'
+		| 'startWindowResize'
+		| 'getWindowState'
 		| 'promptForPaths'
 		| 'scrollIntoView'
 		| 'getFocusedElementId'
@@ -247,9 +259,10 @@ export interface RenderOptions extends WindowOptions {
 	/** Tab and Shift+Tab move focus unless a key handler calls `preventDefault()`; false leaves Tab to the app. */
 	tabNavigation?: boolean;
 	/**
-	 * A title bar (title, minimise, maximise, close) above the app. The default `'auto'` draws it only on
-	 * GNOME under Wayland, which gives a GPUI window none; `false` never draws it and `true` always does.
-	 * It can't be dragged, since native has no window move.
+	 * A client-side title bar (draggable title, minimise, maximise, close, and edge resize handles) above
+	 * the app. The default `'auto'` draws it when the compositor asks for client-side decorations
+	 * (`window_state.decorations === 'client'`, falling back to GNOME under Wayland when unavailable);
+	 * `false` never draws it and `true` always does.
 	 */
 	titlebar?: boolean | 'auto';
 }

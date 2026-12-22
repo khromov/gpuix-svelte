@@ -1,14 +1,24 @@
 /**
- * GPUI has no resize event, so `window_size` / `window_insets` poll — but only while
- * an effect reads them, which is what keeps an app that never asks from paying for it.
- * `selected_text()` has an event, so it never polls.
+ * GPUI has no resize or window-state event, so `window_size`, `window_insets`, and `window_state`
+ * poll — but only while an effect reads them, which is what keeps an app that never asks from paying
+ * for it. `selected_text()` has an event, so it never polls.
  */
 
-import { window_size, window_insets, selected_text, clear_selection } from 'gpuix-svelte';
+import {
+	window_size,
+	window_insets,
+	window_state,
+	close_window,
+	start_window_move,
+	start_window_resize,
+	selected_text,
+	clear_selection
+} from 'gpuix-svelte';
 import { mount_headless, wait, all_text, bounds, find_test_id, drag_select, check, finish } from 'gpuix-svelte/test';
 
 const size_text = () => all_text().find((t) => /^\d+x\d+$/.test(t));
 const insets_text = () => all_text().find((t) => /^-?\d+\/(true|false)\/\d+$/.test(t));
+const state_text = () => all_text().find((t) => /^(server|client)\/(true|false)\/(true|false)\/(true|false)$/.test(t));
 
 // A poll is 100 ms, and a loaded Windows runner's timers are coarse.
 async function until(done: () => boolean) {
@@ -16,6 +26,11 @@ async function until(done: () => boolean) {
 }
 
 check('with no native yet, the size is the 800×600 fallback', [window_size.width, window_size.height, window_insets.visibleHeight], [800, 600, 600]);
+check(
+	'with no native yet, window_state reports server defaults',
+	[window_state.decorations, window_state.maximized, window_state.fullscreen, window_state.active],
+	['server', false, false, false]
+);
 
 const Fixture = (await import('./Window.svelte')).default;
 const first = mount_headless(Fixture, { width: 400, height: 300 });
@@ -23,6 +38,7 @@ const first = mount_headless(Fixture, { width: 400, height: 300 });
 const { width, height } = first.native.getWindowSize();
 check('the template shows the size native reports', size_text(), `${width}x${height}`);
 check('the headless renderer has no insets, so all of it is visible', insets_text(), `${height}/false/0`);
+check('the headless renderer reports server window_state defaults', state_text(), 'server/false/false/false');
 
 let calls = 0;
 first.native.getWindowSize = () => (calls++, { width: 321, height: 123 });
@@ -35,6 +51,45 @@ const edges = (top: number, bottom: number) => ({ top, right: 0, bottom, left: 0
 Object.assign(first.native, { getWindowInsets: () => ({ safeArea: edges(28, 0), ime: edges(0, 40), effective: edges(28, 40) }) });
 await until(() => insets_text() === '55/true/28');
 check('an IME inset shows the keyboard and shrinks the visible height', insets_text(), '55/true/28');
+
+let state_calls = 0;
+let fail_state = false;
+Object.assign(first.native, {
+	getWindowState: () => {
+		state_calls++;
+		if (fail_state) throw new Error('Timed out after 2 seconds waiting for UI thread');
+		return {
+			decorations: 'client',
+			tiling: { top: false, right: false, bottom: false, left: true },
+			controls: { minimize: true, maximize: true, fullscreen: true, windowMenu: false },
+			maximized: true,
+			fullscreen: false,
+			active: true
+		};
+	}
+});
+await until(() => state_text() === 'client/true/true/true');
+check('window_state changes reach the template within a poll', state_text(), 'client/true/true/true');
+
+fail_state = true;
+await wait(200);
+check('a transient UI-thread timeout keeps the last known window_state instead of flashing server defaults', [state_text(), window_state.decorations], ['client/true/true/true', 'client']);
+fail_state = false;
+
+// Window chrome actions are no-ops headlessly and forward to native when present.
+close_window();
+start_window_move();
+start_window_resize('topLeft');
+const chrome_calls: string[] = [];
+Object.assign(first.native, {
+	closeWindow: () => chrome_calls.push('close'),
+	startWindowMove: () => chrome_calls.push('move'),
+	startWindowResize: (edge: string) => chrome_calls.push(`resize:${edge}`)
+});
+close_window();
+start_window_move();
+start_window_resize('bottomRight');
+check('window chrome helpers forward to native when available', chrome_calls, ['close', 'move', 'resize:bottomRight']);
 
 const selected = () => all_text().find((t) => t.startsWith('selected: '));
 let selection_reads = 0;
@@ -58,9 +113,15 @@ first.unmount();
 // The subscriber counts down a microtask after its last effect dies.
 await wait(10);
 const stopped_at = calls;
+const state_stopped_at = state_calls;
 await wait(250);
 check('the poll stops once nothing reads it', calls, stopped_at);
 check('a read outside any effect is one fresh native call', [window_size.width, calls], [321, stopped_at + 1]);
+check(
+	'window_state stops polling after unmount and does one fresh read outside effects',
+	[state_calls === state_stopped_at, window_state.decorations, state_calls === state_stopped_at + 1],
+	[true, 'client', true]
+);
 check(
 	"the selection listener goes with the last reader, and a read outside an effect asks native",
 	[selection_events, selected_text(), selection_reads],
@@ -74,4 +135,4 @@ second.native.getWindowSize = () => ({ width: 654, height: 210 });
 await until(() => size_text() === '654x210');
 check('and the poll is running again', size_text(), '654x210');
 
-finish('window', 15);
+finish('window', 21);

@@ -173,7 +173,7 @@ async function build_in(options: BuildOptions, outdir: string, scratch: string):
 	const plugin: BunPlugin = {
 		name: 'gpuix-svelte',
 		setup(build) {
-			build.onResolve({ filter: /^@gpuix\/native$/ }, addon ? () => ({ path: direct }) : resolve_native_cjs);
+			build.onResolve({ filter: /^@gpuix-svelte\/native$/ }, addon ? () => ({ path: direct }) : resolve_native_cjs);
 			build.onResolve({ filter: /^svelte(\/|$)/ }, resolve_svelte(['svelte-custom-renderer', 'production']));
 			build.onLoad({ filter: /\.svelte\.[jt]s$/ }, load_module);
 			build.onLoad({ filter: /\.svelte$/ }, (args) => {
